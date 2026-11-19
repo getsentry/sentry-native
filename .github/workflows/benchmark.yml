@@ -16,7 +16,23 @@ permissions:
   contents: write
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.skip-ci.outputs.skip }}
+    steps:
+      - id: skip-ci
+        uses: getsentry/github-workflows/skip-ci@81aaeda66dce00e85113047badc5581f5a8f5540 # 3.6.0
+        with:
+          paths: |
+            **/*.md
+
   benchmark:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
