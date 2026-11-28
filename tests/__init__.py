@@ -25,9 +25,18 @@ def lib_name(name):
 
 
 def adb(*args, **kwargs):
-    return subprocess.run(
-        ["{}/platform-tools/adb".format(os.environ["ANDROID_HOME"]), *args], **kwargs
-    )
+    # keep stdin open until adb exits, because Android 8 adbd drops the exit
+    # status of a command that exits before the client closes its stdin
+    read_fd, write_fd = os.pipe()
+    try:
+        return subprocess.run(
+            ["{}/platform-tools/adb".format(os.environ["ANDROID_HOME"]), *args],
+            stdin=read_fd,
+            **kwargs,
+        )
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
 
 
 # xdist workers share the device
@@ -236,21 +245,18 @@ def run(
         # so we basically echo the return code, and parse it manually
         is_pipe = kwargs.get("stdout") == subprocess.PIPE
         kwargs["stdout"] = subprocess.PIPE
-        child = subprocess.run(
-            [
-                "{}/platform-tools/adb".format(os.environ["ANDROID_HOME"]),
-                "shell",
-                # Android by default only searches for libraries in system
-                # directories and the app directory, and only supports RUNPATH
-                # since API-24.
-                # Since we are no "app" in that sense, we can use
-                # `LD_LIBRARY_PATH` to force the android dynamic loader to
-                # load `libsentry.so` from the correct library.
-                # See https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#dt_runpath-support-available-in-api-level-24
-                "cd {} && LD_LIBRARY_PATH={} ./{} {}; echo -n ret:$?".format(
-                    android_tmp, android_library_path, exe, " ".join(args)
-                ),
-            ],
+        child = adb(
+            "shell",
+            # Android by default only searches for libraries in system
+            # directories and the app directory, and only supports RUNPATH
+            # since API-24.
+            # Since we are no "app" in that sense, we can use
+            # `LD_LIBRARY_PATH` to force the android dynamic loader to
+            # load `libsentry.so` from the correct library.
+            # See https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#dt_runpath-support-available-in-api-level-24
+            "cd {} && LD_LIBRARY_PATH={} ./{} {}; echo -n ret:$?".format(
+                android_tmp, android_library_path, exe, " ".join(args)
+            ),
             check=check,
             **kwargs,
         )
