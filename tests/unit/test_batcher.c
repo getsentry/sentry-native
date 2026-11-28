@@ -913,12 +913,15 @@ SENTRY_TEST(batcher_full_pool_does_not_block)
     for (int i = 0; i < SENTRY_BATCHER_QUEUE_LENGTH; i++) {
         TEST_CHECK(sentry__batcher_enqueue(batcher, sentry_value_new_null()));
     }
+    // wait for the flush to end, which would also drain the next buffer
     uint64_t deadline = sentry__monotonic_time() + 1000;
-    while (!sentry__atomic_fetch(&task.started)
+    while ((!sentry__atomic_fetch(&task.started)
+               || sentry__atomic_fetch(&batcher->flushing))
         && sentry__monotonic_time() < deadline) {
         sentry__thread_yield();
     }
     TEST_CHECK(sentry__atomic_fetch(&task.started));
+    TEST_CHECK(!sentry__atomic_fetch(&batcher->flushing));
 
     for (int i = 0; i < SENTRY_BATCHER_QUEUE_LENGTH; i++) {
         TEST_CHECK(sentry__batcher_enqueue(batcher, sentry_value_new_null()));
