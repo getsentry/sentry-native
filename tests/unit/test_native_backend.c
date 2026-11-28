@@ -1516,7 +1516,22 @@ SENTRY_TEST(native_stall)
     if (crash) {
         sentry_options_set_on_crash(options, stall_on_crash, NULL);
     }
+    // the daemon logs only in debug mode
+    sentry_options_set_debug(options, 1);
     TEST_ASSERT(sentry_init(options) == 0);
+    // the native ready signal precedes transport startup
+    sentry_path_t *log_path
+        = sentry__path_join_str(options->run->run_path, "sentry-daemon.log");
+    uint64_t deadline = sentry__monotonic_time() + 30000;
+    bool started = false;
+    while (!started && sentry__monotonic_time() < deadline) {
+        char *log = sentry__path_read_to_buffer(log_path, NULL);
+        started = log && strstr(log, "Entering main loop");
+        sentry_free(log);
+        sleep_ms(1);
+    }
+    sentry__path_free(log_path);
+    TEST_CHECK(started);
     stall_step("ready");
 
     if (crash) {
