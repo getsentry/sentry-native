@@ -1024,6 +1024,15 @@ def test_crashpad_retry(cmake, httpserver, unreachable_dsn):
 
     assert len(httpserver.log) == 0
 
+    # the handler keeps the report locked until its upload attempt fails
+    database = os.path.realpath(tmp_path / ".sentry-native")
+    handlers = [
+        p
+        for p in psutil.process_iter(["cmdline"])
+        if any(database in arg for arg in p.info["cmdline"] or [])
+    ]
+    psutil.wait_procs(handlers, timeout=10)
+
     # don't rmtree here, we don't want to be isolated (example should pick up previous crash from .sentry-native DB)
     # we also sleep to give Crashpad enough time to handle the previous crash
     run(tmp_path, "sentry_test_integration", ["log", "sleep"], env=env)
