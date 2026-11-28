@@ -439,6 +439,7 @@ SENTRY__MUTEX_INIT_DYN(blocker_lock)
 static sentry_mutex_t blocker_lock = SENTRY__MUTEX_INIT;
 #endif
 static bool blocker_released;
+static volatile long blocker_started;
 
 static void
 blocker_task(void *UNUSED(data), void *UNUSED(state))
@@ -627,6 +628,7 @@ blocking_record_task(void *data, void *_state)
 {
     struct order_state *state = (struct order_state *)_state;
     state->order[state->count++] = (int)(size_t)data;
+    sentry__atomic_store(&blocker_started, 1);
 
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__mutex_lock(&blocker_lock);
@@ -641,6 +643,7 @@ SENTRY_TEST(bgworker_delayed_current)
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__cond_init(&blocker_signal);
     blocker_released = false;
+    blocker_started = 0;
 
     struct order_state os;
     os.count = 0;
@@ -652,7 +655,7 @@ SENTRY_TEST(bgworker_delayed_current)
     sentry__bgworker_submit(bgw, blocking_record_task, NULL, (void *)1);
 
     sentry__bgworker_start(bgw);
-    sleep_ms(100);
+    TEST_CHECK(wait_for_atomic_value(&blocker_started, 1));
 
     // submit_at(0) would insert before head without the current_task guard
     sentry__bgworker_submit_at(bgw, record_order_task, NULL, (void *)2, 0);
@@ -707,6 +710,7 @@ SENTRY_TEST(bgworker_delayed_drop_current)
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__cond_init(&blocker_signal);
     blocker_released = false;
+    blocker_started = 0;
 
     struct order_state os;
     os.count = 0;
@@ -719,7 +723,7 @@ SENTRY_TEST(bgworker_delayed_drop_current)
     sentry__bgworker_submit(bgw, record_order_task, NULL, (void *)2);
 
     sentry__bgworker_start(bgw);
-    sleep_ms(100);
+    TEST_CHECK(wait_for_atomic_value(&blocker_started, 1));
 
     // drop the currently executing task A
     sentry__bgworker_foreach_matching(
@@ -749,6 +753,7 @@ SENTRY_TEST(bgworker_delayed_drop_next)
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__cond_init(&blocker_signal);
     blocker_released = false;
+    blocker_started = 0;
 
     struct order_state os;
     os.count = 0;
@@ -762,7 +767,7 @@ SENTRY_TEST(bgworker_delayed_drop_next)
     sentry__bgworker_submit(bgw, record_order_task, NULL, (void *)3);
 
     sentry__bgworker_start(bgw);
-    sleep_ms(100);
+    TEST_CHECK(wait_for_atomic_value(&blocker_started, 1));
 
     // drop B (next after current_task A)
     sentry__bgworker_foreach_matching(
