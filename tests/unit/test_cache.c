@@ -482,6 +482,8 @@ SENTRY_TEST(cache_max_size)
     sentry_options_set_cache_keep(options, true);
     sentry_options_set_cache_max_size(options, 10 * 1024); // 10 kb
     sentry_init(options);
+    // let the startup cache cleanup run before clearing the cache
+    sentry_flush(5000);
 
     sentry_path_t *cache_path
         = sentry__path_join_str(options->database_path, "cache");
@@ -557,6 +559,8 @@ SENTRY_TEST(cache_max_age)
     sentry_options_set_cache_keep(options, true);
     sentry_options_set_cache_max_age(options, 5 * 24 * 60 * 60); // 5 days
     sentry_init(options);
+    // let the startup cache cleanup run before clearing the cache
+    sentry_flush(5000);
 
     sentry_path_t *cache_path
         = sentry__path_join_str(options->database_path, "cache");
@@ -607,6 +611,8 @@ SENTRY_TEST(cache_max_items)
     sentry_options_set_cache_keep(options, true);
     sentry_options_set_cache_max_items(options, 5);
     sentry_init(options);
+    // let the startup cache cleanup run before clearing the cache
+    sentry_flush(5000);
 
     sentry_path_t *cache_path
         = sentry__path_join_str(options->database_path, "cache");
@@ -654,6 +660,8 @@ SENTRY_TEST(cache_max_items_with_retry)
     sentry_options_set_cache_keep(options, true);
     sentry_options_set_cache_max_items(options, 7);
     sentry_init(options);
+    // let the startup cache cleanup run before clearing the cache
+    sentry_flush(5000);
 
     sentry_path_t *cache_path
         = sentry__path_join_str(options->database_path, "cache");
@@ -1172,6 +1180,8 @@ SENTRY_TEST(cache_max_size_and_age)
     sentry_options_set_cache_keep(options, true);
     sentry_options_set_cache_max_size(options, 10 * 1024); // 10 KB
     sentry_init(options);
+    // let the startup cache cleanup run before clearing the cache
+    sentry_flush(5000);
 
     sentry_path_t *cache_path
         = sentry__path_join_str(options->database_path, "cache");
