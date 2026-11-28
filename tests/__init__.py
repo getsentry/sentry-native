@@ -10,6 +10,7 @@ import pytest
 import pprint
 import textwrap
 import socket
+import psutil
 
 sourcedir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -188,6 +189,31 @@ def extract_request(httpserver_log, cond):
     return (None, httpserver_log)
 
 
+def _run_process(args, cwd, check, timeout, **kwargs):
+    with subprocess.Popen(args, cwd=cwd, **kwargs) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            if sys.platform == "win32":
+                # kill the processes in `cwd` that keep the pipes open, which
+                # `subprocess.run()` would wait for forever
+                for p in psutil.process_iter(["exe"]):
+                    try:
+                        exe = p.info["exe"]
+                        if exe and os.path.samefile(os.path.dirname(exe), cwd):
+                            p.kill()
+                    except (OSError, psutil.Error):
+                        pass
+                process.communicate()
+            else:
+                process.wait()
+            raise
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, args, stdout, stderr)
+    return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+
+
 def run(
     cwd, exe, args, expect_failure=False, env=None, wait_for_daemon=False, **kwargs
 ):
@@ -288,7 +314,7 @@ def run(
             *cmd,
         ]
     try:
-        result = subprocess.run([*cmd, *args], cwd=cwd, env=env, check=check, **kwargs)
+        result = _run_process([*cmd, *args], cwd=cwd, env=env, check=check, **kwargs)
         if wait_for_daemon:
             assert _wait_for_daemon(
                 cwd, started_at
