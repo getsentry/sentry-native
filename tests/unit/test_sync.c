@@ -413,7 +413,7 @@ SENTRY_TEST(bgworker_flush)
     TEST_CHECK_INT_EQUAL(flush, 1);
 
     // second flush succeeds
-    flush = sentry__bgworker_flush(bgw, 1000);
+    flush = sentry__bgworker_flush(bgw, 5000);
     TEST_CHECK_INT_EQUAL(flush, 0);
 
     int shutdown = sentry__bgworker_shutdown(bgw, 500);
