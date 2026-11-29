@@ -384,6 +384,10 @@ def cmake_build(cwd, targets, options, jobs=None):
         # keep builds from starving the tests of other xdist workers
         if sys.platform == "win32":
             priority["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            cache = Path(cwd, "CMakeCache.txt").read_text(errors="replace")
+            if "CMAKE_GENERATOR:INTERNAL=Visual Studio" in cache:
+                # MSBuild raises its worker nodes to normal priority otherwise
+                buildcmd.extend(["--", "-lowPriority"])
         else:
             buildcmd = ["nice", *buildcmd]
 
