@@ -5419,8 +5419,8 @@ sentry__xbox_network_prewarm_thread_proc(LPVOID param)
 }
 #    endif
 
-int
-main(int argc, char **argv)
+static int
+run(int argc, char **argv)
 {
     // Expected arguments:
     //   Linux/macOS/Android: <app_pid> <app_tid> <notify_handle> <ready_handle>
@@ -5504,6 +5504,12 @@ main(int argc, char **argv)
     fprintf(stderr, "Platform not supported\n");
     return 1;
 #    endif
+}
+
+int
+main(int argc, char **argv)
+{
+    return run(argc, argv) ? SENTRY_CRASH_DAEMON_EXIT_FAILURE : 0;
 }
 
 #endif // SENTRY_CRASH_DAEMON_STANDALONE

@@ -621,6 +621,20 @@ daemon_start(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
 
 #elif defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
     // Linux: Use fork+exec
+
+    // Convert arguments to strings for exec
+    char pid_str[32], tid_str[32], notify_str[32], ready_str[32], shm_str[32],
+        message_str[32];
+    snprintf(pid_str, sizeof(pid_str), "%d", (int)app_pid);
+    snprintf(tid_str, sizeof(tid_str), "%" PRIx64, app_tid);
+    snprintf(notify_str, sizeof(notify_str), "%d", notify_eventfd);
+    snprintf(ready_str, sizeof(ready_str), "%d", ready_eventfd);
+    snprintf(shm_str, sizeof(shm_str), "%d", shm_fd);
+    snprintf(message_str, sizeof(message_str), "%d", message_fd);
+
+    char *argv[] = { "sentry-crash", pid_str, tid_str, notify_str, ready_str,
+        shm_str, message_str, NULL };
+
     pid_t daemon_pid = fork();
 
     if (daemon_pid < 0) {
@@ -649,19 +663,6 @@ daemon_start(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
             fcntl(shm_fd, F_SETFD, shm_flags & ~FD_CLOEXEC);
         }
 
-        // Convert arguments to strings for exec
-        char pid_str[32], tid_str[32], notify_str[32], ready_str[32],
-            shm_str[32], message_str[32];
-        snprintf(pid_str, sizeof(pid_str), "%d", (int)app_pid);
-        snprintf(tid_str, sizeof(tid_str), "%" PRIx64, app_tid);
-        snprintf(notify_str, sizeof(notify_str), "%d", notify_eventfd);
-        snprintf(ready_str, sizeof(ready_str), "%d", ready_eventfd);
-        snprintf(shm_str, sizeof(shm_str), "%d", shm_fd);
-        snprintf(message_str, sizeof(message_str), "%d", message_fd);
-
-        char *argv[] = { "sentry-crash", pid_str, tid_str, notify_str,
-            ready_str, shm_str, message_str, NULL };
-
         if (!sentry__string_empty(handler_path)) {
             execv(handler_path, argv);
         } else {
@@ -685,9 +686,9 @@ daemon_start(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
             }
         }
 
-        // exec failed - exit with error
-        perror("Failed to exec sentry-crash");
-        _exit(1);
+        // exec failed - exit with errno for the parent to log, as the
+        // forked child may only make async-signal-safe calls
+        _exit(errno);
     }
 
     // Parent process - return daemon PID
@@ -1291,8 +1292,9 @@ native_backend_shutdown(sentry_backend_t *backend)
 #if defined(SENTRY_PLATFORM_UNIX) && !defined(SENTRY_PLATFORM_IOS)
     if (state->daemon_pid > 0) {
         pid_t wait_result = 0;
+        int status = 0;
         for (int i = 0; i < 500; i++) {
-            wait_result = waitpid(state->daemon_pid, NULL, WNOHANG);
+            wait_result = waitpid(state->daemon_pid, &status, WNOHANG);
             if (wait_result > 0 || (wait_result < 0 && errno != EINTR)) {
                 break;
             }
@@ -1305,6 +1307,11 @@ native_backend_shutdown(sentry_backend_t *backend)
             } while (wait_result < 0 && errno == EINTR);
         }
         daemon_stopped = wait_result == state->daemon_pid;
+        if (daemon_stopped && WIFEXITED(status) && WEXITSTATUS(status) != 0
+            && WEXITSTATUS(status) != SENTRY_CRASH_DAEMON_EXIT_FAILURE) {
+            SENTRY_WARNF("failed to exec sentry-crash: %s",
+                strerror(WEXITSTATUS(status)));
+        }
     }
 #elif defined(SENTRY_PLATFORM_WINDOWS)
     // Terminate daemon (Windows)
