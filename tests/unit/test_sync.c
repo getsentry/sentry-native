@@ -400,27 +400,6 @@ SENTRY_TEST(task_queue)
     sentry__mutex_unlock(&executed_lock);
 }
 
-SENTRY_TEST(bgworker_flush)
-{
-    sentry_bgworker_t *bgw = sentry__bgworker_new(NULL, NULL);
-    TEST_ASSERT(!!bgw);
-    sentry__bgworker_submit(bgw, sleep_task, NULL, NULL);
-
-    sentry__bgworker_start(bgw);
-
-    // first flush times out
-    int flush = sentry__bgworker_flush(bgw, 500);
-    TEST_CHECK_INT_EQUAL(flush, 1);
-
-    // second flush succeeds
-    flush = sentry__bgworker_flush(bgw, 5000);
-    TEST_CHECK_INT_EQUAL(flush, 0);
-
-    int shutdown = sentry__bgworker_shutdown(bgw, 500);
-    TEST_CHECK_INT_EQUAL(shutdown, 0);
-    sentry__bgworker_decref(bgw);
-}
-
 static void
 noop_task(void *UNUSED(data), void *UNUSED(state))
 {
@@ -450,6 +429,37 @@ blocker_task(void *UNUSED(data), void *UNUSED(state))
         sentry__cond_wait_timeout(&blocker_signal, &blocker_lock, 100);
     }
     sentry__mutex_unlock(&blocker_lock);
+}
+
+SENTRY_TEST(bgworker_flush)
+{
+    SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
+    sentry__cond_init(&blocker_signal);
+    blocker_released = false;
+
+    sentry_bgworker_t *bgw = sentry__bgworker_new(NULL, NULL);
+    TEST_ASSERT(!!bgw);
+    sentry__bgworker_submit(bgw, blocker_task, NULL, NULL);
+
+    sentry__bgworker_start(bgw);
+
+    // first flush times out
+    int flush = sentry__bgworker_flush(bgw, 500);
+    TEST_CHECK_INT_EQUAL(flush, 1);
+
+    sentry__mutex_lock(&blocker_lock);
+    blocker_released = true;
+    sentry__cond_wake(&blocker_signal);
+    sentry__mutex_unlock(&blocker_lock);
+
+    // second flush succeeds
+    flush = sentry__bgworker_flush(bgw, 5000);
+    TEST_CHECK_INT_EQUAL(flush, 0);
+
+    int shutdown = sentry__bgworker_shutdown(bgw, 500);
+    TEST_CHECK_INT_EQUAL(shutdown, 0);
+    sentry__bgworker_decref(bgw);
+    sentry__cond_free(&blocker_signal);
 }
 
 struct order_state {
