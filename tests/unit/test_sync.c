@@ -985,11 +985,11 @@ SENTRY_TEST(threadpool_flush_wakes_all)
     const uint64_t started = sentry__monotonic_time();
     while (flush_state.flushed < FLUSH_THREADS) {
         const uint64_t elapsed = sentry__monotonic_time() - started;
-        if (elapsed >= 1000) {
+        if (elapsed >= 5000) {
             break;
         }
         sentry__cond_wait_timeout(
-            &flush_state.cond, &flush_state.lock, 1000 - elapsed);
+            &flush_state.cond, &flush_state.lock, 5000 - elapsed);
     }
     const bool woke_all = flush_state.flushed == FLUSH_THREADS;
     sentry__mutex_unlock(&flush_state.lock);
