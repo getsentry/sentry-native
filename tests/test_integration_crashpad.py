@@ -1721,7 +1721,7 @@ def test_crashpad_busy_handler_crash(cmake, httpserver):
     httpserver.expect_oneshot_request("/api/123456/minidump/").respond_with_data("OK")
 
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
-    child, _ = start_until_handler(tmp_path, ["crash"], env)
+    child, handler = start_until_handler(tmp_path, ["crash"], env)
     instances = []
     try:
         pipe = next(
@@ -1736,8 +1736,18 @@ def test_crashpad_busy_handler_crash(cmake, httpserver):
             child.wait(timeout=30)
     finally:
         child.kill()
+        # a late upload would reach the next test's server
+        try:
+            handler.kill()
+        except psutil.NoSuchProcess:
+            pass
         for instance in instances:
             instance.close()
+        print(
+            (tmp_path / "stalled-handler.log").read_text(
+                encoding="utf-8", errors="replace"
+            )
+        )
 
     assert waiting.result
     assert len(httpserver.log) == 1
