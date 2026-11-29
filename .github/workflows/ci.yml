@@ -342,8 +342,8 @@ jobs:
           git clone https://github.com/SimonKagstrom/kcov.git
           cd kcov
           # pin to a known good version with the coveralls git integration, performance bottlenecks,
-          # and signal exit code handling fixed
-          git checkout f65e1145b7f1c42872f37d03edcc29264fccf26a
+          # signal exit code handling, and the solib wrapper trap race fixed
+          git checkout 7243762324324c94d3fe756ee4c1b7eab32003e6
           mkdir build
           cd build
           cmake ..
