@@ -55,6 +55,9 @@
 #    if defined(SENTRY_PLATFORM_LINUX)
 #        include "unwinder/sentry_unwinder.h"
 #    endif
+#    if defined(SENTRY_PLATFORM_ANDROID)
+#        include <sys/system_properties.h>
+#    endif
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
 /**
  * Read one logical line of `/proc/<pid>/maps`. A pathname longer than the
@@ -4186,6 +4189,49 @@ ensure_device_arch(sentry_value_t event)
 }
 #endif
 
+#if defined(SENTRY_PLATFORM_ANDROID)
+static void
+set_device_property(sentry_value_t device, const char *key, const char *name)
+{
+    char value[PROP_VALUE_MAX];
+    if (__system_property_get(name, value) > 0) {
+        sentry_value_set_by_key(device, key, sentry_value_new_string(value));
+    }
+}
+
+// The Android SDK adds the device context only to the crashes it sends from
+// the outbox, so synthesize the same static fields for the daemon's events.
+static void
+ensure_device_context(sentry_value_t event)
+{
+    sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
+    if (sentry_value_is_null(contexts)) {
+        contexts = sentry_value_new_object();
+        if (sentry_value_set_by_key(event, "contexts", contexts) != 0) {
+            return;
+        }
+    }
+    if (!sentry_value_is_null(sentry_value_get_by_key(contexts, "device"))) {
+        return;
+    }
+    sentry_value_t device = sentry_value_new_object();
+    sentry_value_set_by_key(device, "type", sentry_value_new_string("device"));
+    set_device_property(device, "manufacturer", "ro.product.manufacturer");
+    set_device_property(device, "brand", "ro.product.brand");
+    set_device_property(device, "model", "ro.product.model");
+    set_device_property(device, "model_id", "ro.build.id");
+    const char *model
+        = sentry_value_as_string(sentry_value_get_by_key(device, "model"));
+    if (model[0] != '\0') {
+        const char *space = strchr(model, ' ');
+        sentry_value_set_by_key(device, "family",
+            sentry_value_new_string_n(
+                model, space ? (size_t)(space - model) : strlen(model)));
+    }
+    sentry_value_set_by_key(contexts, "device", device);
+}
+#endif
+
 /**
  * Removes the crash envelope once the transport has sent or dumped the crash,
  * or renames it for a later send. Either way, it also removes the crash event,
@@ -4328,6 +4374,8 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
     }
 #if defined(SENTRY_PLATFORM_WINDOWS)
     ensure_device_arch(base);
+#elif defined(SENTRY_PLATFORM_ANDROID)
+    ensure_device_context(base);
 #endif
 
     // Apply the app's current upload gate (user consent, offline mode) before
