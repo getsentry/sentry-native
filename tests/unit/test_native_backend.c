@@ -2106,3 +2106,32 @@ SENTRY_TEST(crash_handler_preloaded_callback)
     TEST_CHECK_INT_EQUAL(WEXITSTATUS(status), 42);
 #endif
 }
+
+SENTRY_TEST(crash_handler_wer_claimed)
+{
+#if !defined(SENTRY_BACKEND_NATIVE) || !defined(SENTRY_PLATFORM_WINDOWS)
+    SKIP_TEST();
+#else
+    sentry_crash_ipc_t *ipc = new_test_ipc();
+    sentry_crash_context_t *ctx = ipc->shmem;
+    // the WER module claimed a fast-fail on another thread
+    ctx->state = SENTRY_CRASH_STATE_PROCESSING;
+    ctx->crashed_tid = 42;
+    TEST_ASSERT(
+        sentry__crash_handler_init(ipc, SENTRY_HANDLER_STRATEGY_DEFAULT, NULL)
+        == 0);
+    LPTOP_LEVEL_EXCEPTION_FILTER filter = SetUnhandledExceptionFilter(NULL);
+    SetUnhandledExceptionFilter(filter);
+
+    EXCEPTION_RECORD record = { 0 };
+    record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+    CONTEXT context = { 0 };
+    EXCEPTION_POINTERS pointers = { &record, &context };
+    TEST_CHECK_INT_EQUAL(filter(&pointers), EXCEPTION_CONTINUE_SEARCH);
+    TEST_CHECK_INT_EQUAL(ctx->crashed_tid, 42);
+    TEST_CHECK_INT_EQUAL(ctx->state, SENTRY_CRASH_STATE_PROCESSING);
+
+    sentry__crash_handler_shutdown();
+    sentry__crash_ipc_free(ipc);
+#endif
+}
