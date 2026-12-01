@@ -23,6 +23,8 @@ typedef struct {
     wchar_t *proxy_password;
     HINTERNET session;
     HINTERNET connect;
+    wchar_t host[128];
+    INTERNET_PORT port;
     HINTERNET request;
     bool debug;
     uint64_t transfer_timeout;
@@ -161,9 +163,9 @@ winhttp_client_shutdown(void *_client)
     winhttp_client_t *client = _client;
     // Seems like some requests are taking too long/hanging
     // Just close them to make sure the background thread is exiting.
-    if (client->connect) {
-        WinHttpCloseHandle(client->connect);
-        client->connect = NULL;
+    HINTERNET handle = InterlockedExchangePointer(&client->connect, NULL);
+    if (handle) {
+        WinHttpCloseHandle(handle);
     }
 
     // NOTE: We need to close the session before closing the request.
@@ -229,9 +231,20 @@ winhttp_send_task(void *_client, sentry_prepared_http_request_t *req,
     }
 #endif
 
+    // TUS upload locations can point to another host.
+    if (client->connect
+        && (url_components.nPort != client->port
+            || wcscmp(hostname, client->host) != 0)) {
+        HINTERNET handle = InterlockedExchangePointer(&client->connect, NULL);
+        if (handle) {
+            WinHttpCloseHandle(handle);
+        }
+    }
     if (!client->connect) {
         client->connect = WinHttpConnect(client->session,
             url_components.lpszHostName, url_components.nPort, 0);
+        memcpy(client->host, hostname, sizeof(client->host));
+        client->port = url_components.nPort;
     }
     if (!client->connect) {
         SENTRY_WARNF("`WinHttpConnect` failed with code `%d`", GetLastError());
