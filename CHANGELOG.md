@@ -6,6 +6,16 @@
 
 - Rename `SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY` and `SENTRY_THREAD_STACKWALK_MODE_HUNG_ONLY` to `SENTRY_THREAD_STACKWALK_MODE_SINGLE`. ([#2345](https://github.com/getsentry/sentry-native/pull/2345))
 
+**Features**:
+
+- Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
+
+**Fixes**:
+
+- Drop the outdated 1 GiB size limit for TUS attachment uploads. ([#2352](https://github.com/getsentry/sentry-native/pull/2352))
+- Native: detect daemon startup failure to avoid a 10s stall in `sentry_init` on Windows and Linux. ([#2349](https://github.com/getsentry/sentry-native/pull/2349))
+- Native/Windows: fix minidump failures on CPUs with AMX enabled. ([#2353](https://github.com/getsentry/sentry-native/pull/2353))
+
 ## 1.0.0-beta.2
 
 **Features**:
@@ -74,6 +84,12 @@
 **Thank you**:
 
 - [nmandelblit](https://github.com/nmandelblit)
+
+## Unreleased
+
+**Features**:
+
+- Android: Attach the stack traces of all threads to app-hang events through the NDK bindings via `NdkOptions.setAppHangAttachAllThreads()`. ([#2344](https://github.com/getsentry/sentry-native/pull/2344))
 
 ## 0.17.7
 
