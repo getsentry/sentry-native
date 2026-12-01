@@ -20,7 +20,7 @@
 #    endif
 
 // diag: temporary diagnostics for flaky minidump-only crashes on CI
-#    if defined(_MSC_VER) && !defined(SENTRY_PLATFORM_XBOX)
+#    if defined(_MSC_VER) && defined(_M_X64) && !defined(SENTRY_PLATFORM_XBOX)
 #        define SENTRY_MINIDUMP_DIAG
 #        include <intrin.h>
 #        include <stddef.h>
