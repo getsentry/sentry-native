@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Breaking / Important behavior changes**:
+
+- Rename `SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY` and `SENTRY_THREAD_STACKWALK_MODE_HUNG_ONLY` to `SENTRY_THREAD_STACKWALK_MODE_SINGLE`. ([#2345](https://github.com/getsentry/sentry-native/pull/2345))
+
 **Features**:
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
