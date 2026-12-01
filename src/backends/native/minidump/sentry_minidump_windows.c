@@ -254,13 +254,31 @@ sentry__write_minidump(
     EXCEPTION_RECORD local_exception_record = ctx->platform.exception_record;
     local_exception_record.ExceptionRecord = NULL;
     CONTEXT local_context = ctx->platform.context;
-#    ifdef CONTEXT_XSTATE
-    // Only sizeof(CONTEXT) is copied, without the extended state. Clear its
-    // flag but keep the architecture bit that CONTEXT_XSTATE includes.
-    local_context.ContextFlags &= ~(DWORD)(CONTEXT_XSTATE & ~CONTEXT_CONTROL);
-#    endif
     local_exception_pointers.ExceptionRecord = &local_exception_record;
     local_exception_pointers.ContextRecord = &local_context;
+    void *context_buf = NULL;
+#    if defined(CONTEXT_XSTATE) && _WIN32_WINNT >= _WIN32_WINNT_WIN8
+    // dbghelp reads the context at the size of all enabled XSTATE features,
+    // e.g. 11 KiB with AMX, regardless of its flags. Copy it into an extended
+    // context of that size, without the extended state.
+    DWORD context_flags = (DWORD)(CONTEXT_ALL | CONTEXT_XSTATE);
+    DWORD context_len = 0;
+    InitializeContext(NULL, context_flags, NULL, &context_len);
+    context_buf = sentry_malloc(context_len);
+    PCONTEXT extended_context = NULL;
+    if (context_buf
+        && InitializeContext(
+            context_buf, context_flags, &extended_context, &context_len)) {
+        *extended_context = ctx->platform.context;
+        SetXStateFeaturesMask(extended_context, 0);
+        local_exception_pointers.ContextRecord = extended_context;
+    } else {
+        // Only sizeof(CONTEXT) is copied, without the extended state. Clear
+        // its flag but keep the architecture bit that CONTEXT_XSTATE includes.
+        local_context.ContextFlags
+            &= ~(DWORD)(CONTEXT_XSTATE & ~CONTEXT_CONTROL);
+    }
+#    endif
     MINIDUMP_EXCEPTION_INFORMATION exception_info = { 0 };
     exception_info.ThreadId = ctx->crashed_tid;
     if (ctx->platform.exception_pointers) {
@@ -325,6 +343,7 @@ sentry__write_minidump(
 
     CloseHandle(process_handle);
     CloseHandle(file_handle);
+    sentry_free(context_buf);
 
     if (!success) {
         SENTRY_WARNF("MiniDumpWriteDump failed: %lu", error);
