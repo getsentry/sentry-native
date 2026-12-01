@@ -3425,8 +3425,8 @@ build_native_event(const sentry_crash_context_t *ctx, sentry_value_t base,
         // non-crashed ones also get a stacktrace depends on the configured
         // stackwalk mode - walking every thread of a process with a high
         // thread count can add a noticeable delay to crash collection.
-        const bool walk_all_threads = ctx->thread_stackwalk_mode
-            != SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY;
+        const bool walk_all_threads
+            = ctx->thread_stackwalk_mode != SENTRY_THREAD_STACKWALK_MODE_SINGLE;
         if (!walk_all_threads) {
             SENTRY_DEBUG("Stackwalk limited to the crashed thread");
         }
@@ -4265,6 +4265,33 @@ retain_crash_envelope(const sentry_options_t *options,
     sentry__path_free(run_path);
 }
 
+/**
+ * Ends the session that the crashed process left open, as its crash handler
+ * would have.
+ */
+static void
+end_crashed_session(const sentry_options_t *options)
+{
+    if (!options->run) {
+        return;
+    }
+    sentry_session_t *session
+        = sentry__session_from_path(options->run->session_path);
+    if (!session) {
+        return;
+    }
+    session->errors += 1;
+    session->status = SENTRY_SESSION_STATUS_CRASHED;
+    session->duration_us = sentry__usec_time() - session->started_us;
+    sentry_envelope_t *envelope = sentry__envelope_new(options);
+    if (envelope) {
+        sentry__envelope_add_session(envelope, session);
+        sentry__capture_envelope(options->transport, envelope, options);
+    }
+    sentry__session_free(session);
+    sentry__run_clear_session(options->run);
+}
+
 bool
 sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
     sentry_crash_daemon_t *daemon, sentry_uuid_t *event_id)
@@ -4356,7 +4383,8 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
     sentry_value_t crash_event = run_folder
         ? sentry__crash_event_read(run_folder)
         : sentry_value_new_null();
-    if (!sentry_value_is_null(crash_event)) {
+    bool handled = !sentry_value_is_null(crash_event);
+    if (handled) {
         sentry_value_decref(base);
         base = crash_event;
     }
@@ -4388,6 +4416,13 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
         sentry__process_run_envelopes(options, run_folder);
     } else {
         SENTRY_DEBUG("No run folder or transport for additional envelopes");
+    }
+
+    // mark the crash and end the session for a crashed process that skipped
+    // its crash handler, e.g. on a fast-fail that WER handed to the daemon
+    if (!handled) {
+        sentry__write_crash_marker(options);
+        end_crashed_session(options);
     }
 
     // Create envelope file in run directory

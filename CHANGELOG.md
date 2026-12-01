@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Breaking / Important behavior changes**:
+
+- Rename `SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY` and `SENTRY_THREAD_STACKWALK_MODE_HUNG_ONLY` to `SENTRY_THREAD_STACKWALK_MODE_SINGLE`. ([#2345](https://github.com/getsentry/sentry-native/pull/2345))
+
 **Features**:
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
@@ -12,6 +16,7 @@
 - Native: detect daemon startup failure to avoid a 10s stall in `sentry_init` on Windows and Linux. ([#2349](https://github.com/getsentry/sentry-native/pull/2349))
 - Native/Windows: fix minidump failures on CPUs with AMX enabled. ([#2353](https://github.com/getsentry/sentry-native/pull/2353))
 - Native/Android: fix the OS and device contexts in out-of-process crashes. ([#2354](https://github.com/getsentry/sentry-native/pull/2354))
+- Native/Windows: end the session as crashed and report `sentry_get_crashed_last_run()` for crashes captured via WER. ([#2359](https://github.com/getsentry/sentry-native/pull/2359))
 - Native: fix PAC-signed return addresses in out-of-process crashes on arm64 Linux and Android. ([#2360](https://github.com/getsentry/sentry-native/pull/2360))
 
 ## 1.0.0-beta.2
