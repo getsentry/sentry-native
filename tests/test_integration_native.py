@@ -480,6 +480,45 @@ def test_native_overflow_breadcrumbs(cmake, httpserver, crash_mode):
     assert any(b.get("message") == "100" for b in breadcrumbs)
 
 
+def diag_check_minidump(envelope):
+    # diag: validate the exception stream of the minidump
+    import struct
+
+    for item in envelope:
+        if item.headers.get("attachment_type") != "event.minidump":
+            continue
+        dump = item.payload.bytes
+        assert dump[:4] == b"MDMP"
+        count, directory = struct.unpack_from("<II", dump, 8)
+        streams = {}
+        for i in range(count):
+            kind, size, rva = struct.unpack_from("<III", dump, directory + i * 12)
+            streams[kind] = (size, rva)
+        _, exception = streams[6]
+        tid = struct.unpack_from("<I", dump, exception)[0]
+        code, _, _, address = struct.unpack_from("<IIQQ", dump, exception + 8)
+        size, rva = struct.unpack_from("<II", dump, exception + 160)
+        flags = struct.unpack_from("<I", dump, rva + 0x30)[0]
+        rsp = struct.unpack_from("<Q", dump, rva + 0x98)[0]
+        rip = struct.unpack_from("<Q", dump, rva + 0xF8)[0]
+        _, threads = streams[3]
+        stack = None
+        for i in range(struct.unpack_from("<I", dump, threads)[0]):
+            thread = threads + 4 + i * 48
+            if struct.unpack_from("<I", dump, thread)[0] == tid:
+                start, length = struct.unpack_from("<QI", dump, thread + 24)
+                stack = (start, start + length)
+        print(
+            f"diag: dump code=0x{code:08x} context_size={size} flags=0x{flags:08x} "
+            f"rip=0x{rip:x} address=0x{address:x} rsp=0x{rsp:x} stack={stack}"
+        )
+        assert code == 0xC0000005
+        assert size >= 1232
+        assert flags & 0x10000F == 0x10000F
+        assert rip == address
+        assert stack and stack[0] <= rsp < stack[1]
+
+
 @pytest.mark.parametrize("mode", [0, 1, 2])
 @pytest.mark.parametrize("scoped_trace", [False, True])
 def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_trace):
@@ -512,6 +551,7 @@ def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_t
             print("\n" + "\n".join(line for line in lines if "diag:" in line or "MiniDumpWriteDump" in line))
     assert waiting.result
     envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
+    diag_check_minidump(envelope)
     event = envelope.get_event()
     assert event["release"] == "ipc-release"
     assert event["environment"] == "ipc-environment"

@@ -104,10 +104,16 @@ sentry__write_minidump(
     EXCEPTION_POINTERS local_exception_pointers = { 0 };
     EXCEPTION_RECORD local_exception_record = ctx->platform.exception_record;
     local_exception_record.ExceptionRecord = NULL;
-    local_exception_pointers.ExceptionRecord = &local_exception_record;
     // dbghelp reads the context at the size of all enabled XSTATE features
     // (11 KiB with AMX), which fits in shared memory but not in a stack copy.
-    local_exception_pointers.ContextRecord = (PCONTEXT)&ctx->platform.context;
+    PCONTEXT local_context = (PCONTEXT)&ctx->platform.context;
+#    ifdef CONTEXT_XSTATE
+    // Only sizeof(CONTEXT) is copied, without the extended state. Clear its
+    // flag but keep the architecture bit that CONTEXT_XSTATE includes.
+    local_context->ContextFlags &= ~(DWORD)(CONTEXT_XSTATE & ~CONTEXT_CONTROL);
+#    endif
+    local_exception_pointers.ExceptionRecord = &local_exception_record;
+    local_exception_pointers.ContextRecord = local_context;
     MINIDUMP_EXCEPTION_INFORMATION exception_info = { 0 };
     exception_info.ThreadId = ctx->crashed_tid;
     if (ctx->platform.exception_pointers) {
