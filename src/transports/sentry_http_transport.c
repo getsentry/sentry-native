@@ -732,7 +732,8 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
             && tus_parse_size(resp.upload_offset, file_size, &upload_offset);
         int status = resp.status_code;
         http_response_cleanup(&resp);
-        create = status == 404 || status == 410;
+        // Relay rejects upload locations older than an hour with 400.
+        create = status == 400 || status == 404 || status == 410;
         if (!create && !valid_offset) {
             sentry__path_free(att_file);
             return tus_status_result(status);
