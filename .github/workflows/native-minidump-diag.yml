@@ -1,0 +1,74 @@
+# diag: temporary workflow for flaky minidump-only crashes on windows-2022
+name: Native minidump diag
+
+on:
+  push:
+    branches:
+      - jpnurmi/tmp/native-minidump-diag
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: "${{ matrix.name }} #${{ matrix.shard }}"
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ["MSVC analyzer", "ClangCL + llvm-cov"]
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      ERROR_ON_WARNINGS: 1
+      RUN_ANALYZER: ${{ matrix.name == 'MSVC analyzer' && 'msvc' || 'llvm-cov' }}
+      VS_GENERATOR_TOOLSET: ${{ matrix.name == 'ClangCL + llvm-cov' && 'ClangCL' || '' }}
+      SENTRY_TEST_BUILD_ERROR_LIMIT: "10"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Print CPU
+        shell: powershell
+        run: Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+
+      - name: Set VS LLVM tools for ClangCL
+        if: ${{ env['VS_GENERATOR_TOOLSET'] == 'ClangCL' }}
+        shell: powershell
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $llvm = Join-Path $vs "VC\Tools\Llvm\x64\bin"
+          "LLVM_PROFDATA=$llvm\llvm-profdata.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "LLVM_COV=$llvm\llvm-cov.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Remove Strawberry Perl from PATH
+        shell: powershell
+        run: |
+          $strawberryBins = @(
+            'C:\Strawberry\c\bin',
+            'C:\Strawberry\perl\site\bin',
+            'C:\Strawberry\perl\bin'
+          )
+
+          $cleanedPaths   = $env:Path -split ';' | Where-Object { $_ -and ($strawberryBins -notcontains $_) }
+          $newPath = ($cleanedPaths -join ';')
+
+          "PATH=$newPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Set up zlib for Windows
+        shell: powershell
+        run: . "scripts\install-zlib.ps1"
+
+      - name: Test
+        shell: bash
+        run: |
+          pip install --upgrade --requirement tests/requirements.txt
+          status=0
+          for i in 1 2 3; do
+            pytest --capture=no --verbose \
+              "tests/test_integration_native.py::test_native_scope_updates_without_snapshot" \
+              || status=1
+          done
+          exit $status

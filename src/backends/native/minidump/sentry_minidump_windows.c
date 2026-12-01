@@ -19,6 +19,147 @@
 #        pragma comment(lib, "dbghelp.lib")
 #    endif
 
+// diag: temporary diagnostics for flaky minidump-only crashes on CI
+#    if defined(_MSC_VER) && !defined(SENTRY_PLATFORM_XBOX)
+#        define SENTRY_MINIDUMP_DIAG
+#        include <intrin.h>
+#        include <stddef.h>
+#        include <string.h>
+
+typedef struct {
+    LONG exit_status;
+    PVOID teb;
+    HANDLE client_id[2];
+    ULONG_PTR affinity;
+    LONG priority;
+    LONG base_priority;
+} diag_thread_info_t;
+
+typedef LONG(NTAPI *diag_query_thread_t)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+typedef struct {
+    LONG offset;
+    DWORD length;
+} diag_context_chunk_t;
+
+typedef struct {
+    diag_context_chunk_t all;
+    diag_context_chunk_t legacy;
+    diag_context_chunk_t xstate;
+} diag_context_ex_t;
+
+typedef struct {
+    BOOL ignore;
+    int failures;
+} diag_callback_state_t;
+
+static void
+diag_log_process(HANDLE process, const char *when)
+{
+    DWORD exit_code = 0;
+    BOOL queried = GetExitCodeProcess(process, &exit_code);
+    SENTRY_WARNF(
+        "diag: %s: queried=%d exit_code=0x%08lx", when, queried, exit_code);
+}
+
+static void
+diag_log_target(HANDLE process, const sentry_crash_context_t *ctx)
+{
+    int regs[4] = { 0 };
+    char brand[49] = { 0 };
+    for (int i = 0; i < 3; i++) {
+        __cpuid(regs, (int)(0x80000002u + (unsigned)i));
+        memcpy(brand + i * 16, regs, sizeof(regs));
+    }
+    __cpuidex(regs, 7, 0);
+    unsigned edx = (unsigned)regs[3];
+    DWORD context_len = 0;
+    (void)InitializeContext(
+        NULL, (DWORD)(CONTEXT_ALL | CONTEXT_XSTATE), NULL, &context_len);
+    SENTRY_WARNF("diag: cpu=\"%s\" amx-bf16=%u amx-tile=%u amx-int8=%u "
+                 "xstate=0x%llx context_len=%lu sizeof(CONTEXT)=%zu",
+        brand, (edx >> 22) & 1u, (edx >> 24) & 1u, (edx >> 25) & 1u,
+        (unsigned long long)GetEnabledXStateFeatures(), context_len,
+        sizeof(CONTEXT));
+    diag_log_process(process, "before dump");
+
+    ULONG_PTR stack_base = 0;
+    ULONG_PTR stack_limit = 0;
+    HANDLE thread
+        = OpenThread(THREAD_QUERY_INFORMATION, FALSE, (DWORD)ctx->crashed_tid);
+    diag_query_thread_t query = (diag_query_thread_t)GetProcAddress(
+        GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread");
+    diag_thread_info_t info = { 0 };
+    NT_TIB tib = { 0 };
+    if (thread && query && query(thread, 0, &info, sizeof(info), NULL) >= 0
+        && ReadProcessMemory(process, info.teb, &tib, sizeof(tib), NULL)) {
+        stack_base = (ULONG_PTR)tib.StackBase;
+        stack_limit = (ULONG_PTR)tib.StackLimit;
+    }
+    if (thread) {
+        CloseHandle(thread);
+    }
+
+    EXCEPTION_POINTERS remote = { 0 };
+    DWORD flags = 0;
+    diag_context_ex_t ex = { 0 };
+    if (ctx->platform.exception_pointers
+        && ReadProcessMemory(process, ctx->platform.exception_pointers, &remote,
+            sizeof(remote), NULL)) {
+        (void)ReadProcessMemory(process,
+            (const BYTE *)remote.ContextRecord
+                + offsetof(CONTEXT, ContextFlags),
+            &flags, sizeof(flags), NULL);
+        (void)ReadProcessMemory(process,
+            (const BYTE *)remote.ContextRecord + sizeof(CONTEXT), &ex,
+            sizeof(ex), NULL);
+    }
+    ULONG_PTR context = (ULONG_PTR)remote.ContextRecord;
+    SENTRY_WARNF("diag: tid=%lu stack=0x%llx-0x%llx pointers=%p context=0x%llx "
+                 "flags=0x%08lx ex.all=%ld+%lu ex.xstate=%ld+%lu room=%lld",
+        (unsigned long)ctx->crashed_tid, (unsigned long long)stack_limit,
+        (unsigned long long)stack_base,
+        (void *)ctx->platform.exception_pointers, (unsigned long long)context,
+        flags, ex.all.offset, ex.all.length, ex.xstate.offset, ex.xstate.length,
+        context ? (long long)stack_base - (long long)context : 0LL);
+}
+
+static BOOL CALLBACK
+diag_minidump_callback(PVOID param, PMINIDUMP_CALLBACK_INPUT input,
+    PMINIDUMP_CALLBACK_OUTPUT output)
+{
+    diag_callback_state_t *state = param;
+    switch (input->CallbackType) {
+    case IncludeModuleCallback:
+    case IncludeThreadCallback:
+    case ModuleCallback:
+    case ThreadExCallback:
+        return TRUE;
+    case ThreadCallback:
+        SENTRY_WARNF(
+            "diag: dump thread %lu context_size=%lu stack=0x%llx-0x%llx",
+            input->Thread.ThreadId, input->Thread.SizeOfContext,
+            (unsigned long long)input->Thread.StackEnd,
+            (unsigned long long)input->Thread.StackBase);
+        return TRUE;
+    case ReadMemoryFailureCallback:
+        if (state->failures++ < 20) {
+            SENTRY_WARNF("diag: read failure at 0x%llx size=%lu status=0x%08lx",
+                (unsigned long long)input->ReadMemoryFailure.Offset,
+                input->ReadMemoryFailure.Bytes,
+                (unsigned long)input->ReadMemoryFailure.FailureStatus);
+        }
+        if (state->ignore) {
+            output->Status = S_OK;
+            return TRUE;
+        }
+        return FALSE;
+    default:
+        return FALSE;
+    }
+}
+#    endif
+
 /**
  * Windows minidump writer
  * Windows provides MiniDumpWriteDump API which does all the heavy lifting!
@@ -127,11 +268,23 @@ sentry__write_minidump(
         exception_info.ClientPointers = FALSE;
     }
 
+#    ifdef SENTRY_MINIDUMP_DIAG
+    diag_log_target(process_handle, ctx);
+    ULONGLONG diag_start = GetTickCount64();
+#    endif
+
     // Write minidump using Windows API
     BOOL success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
         file_handle, dump_type, &exception_info, NULL, NULL);
 
     DWORD error = GetLastError();
+
+#    ifdef SENTRY_MINIDUMP_DIAG
+    SENTRY_WARNF("diag: attempt client_pointers=%d dump_type=0x%x success=%d "
+                 "error=0x%08lx elapsed=%llums",
+        exception_info.ClientPointers, (unsigned)dump_type, success, error,
+        GetTickCount64() - diag_start);
+#    endif
 
     if (!success && exception_info.ClientPointers) {
         // dbghelp may fail to read the remote context, e.g. when the enabled
@@ -147,7 +300,39 @@ sentry__write_minidump(
         success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
             file_handle, dump_type, &exception_info, NULL, NULL);
         error = GetLastError();
+#    ifdef SENTRY_MINIDUMP_DIAG
+        SENTRY_WARNF("diag: retry client_pointers=%d success=%d "
+                     "error=0x%08lx elapsed=%llums",
+            exception_info.ClientPointers, success, error,
+            GetTickCount64() - diag_start);
+#    endif
     }
+
+#    ifdef SENTRY_MINIDUMP_DIAG
+    if (!success) {
+        diag_log_process(process_handle, "after failure");
+        // log the failing reads with the copied context, then ignore them
+        for (int pass = 0; pass < 2; pass++) {
+            diag_callback_state_t state = { 0 };
+            state.ignore = pass == 1;
+            MINIDUMP_CALLBACK_INFORMATION callback = { 0 };
+            callback.CallbackRoutine = diag_minidump_callback;
+            callback.CallbackParam = &state;
+            exception_info.ExceptionPointers = &local_exception_pointers;
+            exception_info.ClientPointers = FALSE;
+            LARGE_INTEGER diag_offset = { 0 };
+            SetFilePointerEx(file_handle, diag_offset, NULL, FILE_BEGIN);
+            SetEndOfFile(file_handle);
+            BOOL diag_success
+                = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
+                    file_handle, dump_type, &exception_info, NULL, &callback);
+            DWORD diag_error = GetLastError();
+            SENTRY_WARNF("diag: pass ignore=%d success=%d error=0x%08lx "
+                         "read_failures=%d",
+                state.ignore, diag_success, diag_error, state.failures);
+        }
+    }
+#    endif
 
     CloseHandle(process_handle);
     CloseHandle(file_handle);

@@ -492,13 +492,24 @@ def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_t
     )
     if scoped_trace:
         env["SENTRY_TEST_NATIVE_SCOPE_SPAN"] = "1"
-    with httpserver.wait(timeout=15) as waiting:
+    started = time.time()
+    with httpserver.wait(timeout=15, raise_assertions=False) as waiting:
         run_crash(
             tmp_path,
             "sentry_test_unit",
             ["--no-exec", "native_scope_updates"],
             env=env,
         )
+    # diag: dump the daemon log, in full on failure
+    for log in (tmp_path / ".sentry-native").glob("*.run/sentry-daemon.log"):
+        if log.stat().st_mtime < started - 1:
+            continue
+        text = log.read_text(errors="replace")
+        if not waiting.result:
+            print(f"\n=== {log}\n{text}")
+        else:
+            lines = text.splitlines()
+            print("\n" + "\n".join(line for line in lines if "diag:" in line))
     assert waiting.result
     envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
     event = envelope.get_event()
