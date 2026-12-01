@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         name: ["MSVC analyzer", "ClangCL + llvm-cov"]
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     env:
       ERROR_ON_WARNINGS: 1
       RUN_ANALYZER: ${{ matrix.name == 'MSVC analyzer' && 'msvc' || 'llvm-cov' }}
@@ -31,11 +31,17 @@ jobs:
           cache: "pip"
 
       - name: Print CPU
+        id: cpu
         shell: powershell
-        run: Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+          Add-Type -Namespace Diag -Name Kernel32 -MemberDefinition '[DllImport("kernel32.dll")] public static extern ulong GetEnabledXStateFeatures();'
+          $xstate = [Diag.Kernel32]::GetEnabledXStateFeatures()
+          "xstate=0x{0:x}" -f $xstate
+          if (($xstate -band 0x60000) -ne 0) { "amx=1" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
 
       - name: Set VS LLVM tools for ClangCL
-        if: ${{ env['VS_GENERATOR_TOOLSET'] == 'ClangCL' }}
+        if: ${{ steps.cpu.outputs.amx == '1' && env['VS_GENERATOR_TOOLSET'] == 'ClangCL' }}
         shell: powershell
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -44,6 +50,7 @@ jobs:
           "LLVM_COV=$llvm\llvm-cov.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Remove Strawberry Perl from PATH
+        if: ${{ steps.cpu.outputs.amx == '1' }}
         shell: powershell
         run: |
           $strawberryBins = @(
@@ -58,10 +65,12 @@ jobs:
           "PATH=$newPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Set up zlib for Windows
+        if: ${{ steps.cpu.outputs.amx == '1' }}
         shell: powershell
         run: . "scripts\install-zlib.ps1"
 
       - name: Test
+        if: ${{ steps.cpu.outputs.amx == '1' }}
         shell: bash
         run: |
           pip install --upgrade --requirement tests/requirements.txt
