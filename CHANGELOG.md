@@ -12,6 +12,9 @@
 - Native: detect daemon startup failure to avoid a 10s stall in `sentry_init` on Windows and Linux. ([#2349](https://github.com/getsentry/sentry-native/pull/2349))
 - Native/Windows: fix minidump failures on CPUs with AMX enabled. ([#2353](https://github.com/getsentry/sentry-native/pull/2353))
 - Native/Android: fix the OS and device contexts in out-of-process crashes. ([#2354](https://github.com/getsentry/sentry-native/pull/2354))
+- Windows: send TUS attachment uploads to the upload location's host instead of the DSN host. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
+- Chunk TUS attachment uploads without requiring all chunk size headers. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
+- Restart TUS attachment uploads with an expired upload location instead of dropping the attachment. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
 
 ## 1.0.0-beta.2
 
