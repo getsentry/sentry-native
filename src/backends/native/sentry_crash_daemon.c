@@ -823,14 +823,15 @@ static void enrich_stacktrace(
     const sentry_crash_context_t *ctx, sentry_value_t stacktrace);
 
 /**
- * Does the handler's capture hold the crashed thread's stack? The fault IP
- * alone does not count with libunwindstack, which can unwind the saved context.
+ * Does the handler's capture hold the crashed thread's stack? Neither the
+ * fault IP alone nor a frame-pointer walk counts with libunwindstack, which can
+ * unwind the saved context. The walk only backs up the unwind.
  */
 static bool
 has_captured_stack(const sentry_crash_context_t *ctx)
 {
 #ifdef SENTRY_WITH_UNWINDER_LIBUNWINDSTACK_REMOTE
-    return ctx->capture.count > 1;
+    return ctx->capture.count > 1 && !ctx->capture.frame_pointer;
 #else
     return ctx->capture.count > 1
         || (ctx->capture.count == 1 && ctx->capture.ips[0] != 0);
@@ -1214,6 +1215,20 @@ build_stacktrace_for_thread(
             if (remote_frames) {
                 sentry_free(remote_frames);
             }
+        }
+
+        // Fall back to the handler's frame-pointer walk, e.g. when the
+        // crashed process is gone
+        if (thread_idx == SIZE_MAX && ctx->capture.count > 1) {
+            if (stack_buf) {
+                sentry_free(stack_buf);
+            }
+            sentry_value_decref(frames);
+            sentry_value_decref(stacktrace);
+            sentry_value_t captured = sentry__crash_context_build_stacktrace(
+                ctx, build_registers_from_ctx(ctx, SIZE_MAX));
+            enrich_stacktrace(ctx, captured);
+            return captured;
         }
 #    endif
     }
@@ -3280,6 +3295,35 @@ build_stacktrace_from_ctx(const sentry_crash_context_t *ctx)
     return build_stacktrace_for_thread(ctx, SIZE_MAX);
 }
 
+/**
+ * Unwind the crashed thread, unless the event's stacktrace is a complete
+ * capture or `on_crash` or `before_send` changed its frames.
+ */
+static sentry_value_t
+unwind_stack(const sentry_crash_context_t *ctx, sentry_value_t stacktrace)
+{
+    if (has_captured_stack(ctx)) {
+        return sentry_value_new_null();
+    }
+    sentry_value_t frames = sentry_value_get_by_key(stacktrace, "frames");
+    size_t count = sentry_value_get_length(frames);
+    if (count != ctx->capture.count
+        || count > SENTRY_CRASH_MAX_BACKTRACE_FRAMES) {
+        return sentry_value_new_null();
+    }
+    // frames list the outermost caller first
+    for (size_t i = 0; i < count; i++) {
+        const char *addr = sentry_value_as_string(sentry_value_get_by_key(
+            sentry_value_get_by_index(frames, i), "instruction_addr"));
+        char *end = NULL;
+        if (strtoull(addr, &end, 0) != ctx->capture.ips[count - 1 - i]
+            || end == addr || *end != '\0') {
+            return sentry_value_new_null();
+        }
+    }
+    return build_stacktrace_from_ctx(ctx);
+}
+
 #if defined(SENTRY_PLATFORM_WINDOWS)
 static bool
 is_wer_done(const sentry_crash_context_t *ctx)
@@ -3406,9 +3450,7 @@ build_native_event(const sentry_crash_context_t *ctx, sentry_value_t base,
         sentry_event_add_exception(event, exc);
     } else {
         sentry_value_t stacktrace = sentry_value_get_by_key(exc, "stacktrace");
-        sentry_value_t unwound = has_captured_stack(ctx)
-            ? sentry_value_new_null()
-            : build_stacktrace_from_ctx(ctx);
+        sentry_value_t unwound = unwind_stack(ctx, stacktrace);
         if (!sentry_value_is_null(unwound)) {
             sentry_value_set_by_key(exc, "stacktrace", unwound);
             stacktrace = unwound;
