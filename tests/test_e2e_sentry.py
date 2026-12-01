@@ -1069,6 +1069,22 @@ def assert_android_native_event(
     assert event["release"]["version"] == "sentry-native-e2e"
     assert event["user"]["id"] == test_id
 
+    def getprop(name):
+        return adb(
+            "shell", "getprop", name, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    contexts = event["contexts"]
+    assert contexts["os"]["name"] == "Android"
+    assert contexts["os"]["version"] == getprop("ro.build.version.release")
+    assert contexts["os"]["build"] == getprop("ro.build.display.id")
+    assert contexts["os"]["kernel_version"]
+    assert contexts["device"]["manufacturer"] == getprop("ro.product.manufacturer")
+    assert contexts["device"]["brand"] == getprop("ro.product.brand")
+    assert contexts["device"]["model"] == getprop("ro.product.model")
+    assert contexts["device"]["model_id"] == getprop("ro.build.id")
+    assert contexts["device"]["family"] == contexts["device"]["model"].split(" ")[0]
+
     exception = get_exception_from_event(event)["values"][0]
     mechanism = exception["mechanism"]
     assert mechanism["handled"] is False

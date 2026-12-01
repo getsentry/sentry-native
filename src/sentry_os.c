@@ -20,6 +20,9 @@
 #    include <sys/uio.h>
 #    include <unistd.h>
 #endif
+#ifdef SENTRY_PLATFORM_ANDROID
+#    include <sys/system_properties.h>
+#endif
 
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
 ssize_t
@@ -1023,6 +1026,27 @@ static
 
 #    endif // defined(SENTRY_PLATFORM_LINUX)
 
+#    if defined(SENTRY_PLATFORM_ANDROID)
+// Android is reported as the OS itself, like the Android SDK does.
+static bool
+set_os_android(sentry_value_t os, const char *release)
+{
+    char version[PROP_VALUE_MAX];
+    if (__system_property_get("ro.build.version.release", version) <= 0) {
+        return false;
+    }
+    sentry_value_set_by_key(os, "name", sentry_value_new_string("Android"));
+    sentry_value_set_by_key(os, "version", sentry_value_new_string(version));
+    char build[PROP_VALUE_MAX];
+    if (__system_property_get("ro.build.display.id", build) > 0) {
+        sentry_value_set_by_key(os, "build", sentry_value_new_string(build));
+    }
+    sentry_value_set_by_key(
+        os, "kernel_version", sentry_value_new_string(release));
+    return true;
+}
+#    endif
+
 sentry_value_t
 sentry__get_os_context(void)
 {
@@ -1035,6 +1059,12 @@ sentry__get_os_context(void)
     if (uname(&uts) != 0) {
         goto fail;
     }
+
+#    if defined(SENTRY_PLATFORM_ANDROID)
+    if (set_os_android(os, uts.release)) {
+        return os;
+    }
+#    endif
 
     if (!set_os_uname(os, uts.sysname, uts.release)) {
         goto fail;
