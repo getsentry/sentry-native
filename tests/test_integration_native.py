@@ -509,7 +509,7 @@ def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_t
             print(f"\n=== {log}\n{text}")
         else:
             lines = text.splitlines()
-            print("\n" + "\n".join(line for line in lines if "diag:" in line))
+            print("\n" + "\n".join(line for line in lines if "diag:" in line or "MiniDumpWriteDump" in line))
     assert waiting.result
     envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
     event = envelope.get_event()
