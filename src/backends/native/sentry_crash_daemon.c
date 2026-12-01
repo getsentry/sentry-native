@@ -726,12 +726,6 @@ arm_frame_record_plausible(
 }
 #endif
 
-#if defined(SENTRY_PLATFORM_MACOS) && defined(__aarch64__)
-#    define SENTRY__STRIP_PAC(addr) ((addr) & 0x00007FFFFFFFFFFFULL)
-#else
-#    define SENTRY__STRIP_PAC(addr) (addr)
-#endif
-
 /**
  * Check if an address looks like a valid code pointer.
  * Basic sanity check to avoid garbage in the stacktrace.
@@ -909,9 +903,9 @@ build_stacktrace_for_thread(
     fp = ctx->platform.mcontext.__ss.__rbp;
     sp = ctx->platform.mcontext.__ss.__rsp;
 #    elif defined(__aarch64__)
-    ip = SENTRY__STRIP_PAC(SENTRY__ARM64_GET_PC(ctx->platform.mcontext.__ss));
-    fp = SENTRY__STRIP_PAC(SENTRY__ARM64_GET_FP(ctx->platform.mcontext.__ss));
-    sp = SENTRY__STRIP_PAC(SENTRY__ARM64_GET_SP(ctx->platform.mcontext.__ss));
+    ip = sentry__strip_pac(SENTRY__ARM64_GET_PC(ctx->platform.mcontext.__ss));
+    fp = sentry__strip_pac(SENTRY__ARM64_GET_FP(ctx->platform.mcontext.__ss));
+    sp = sentry__strip_pac(SENTRY__ARM64_GET_SP(ctx->platform.mcontext.__ss));
 #    endif
 #elif defined(SENTRY_PLATFORM_WINDOWS)
     // Use thread-specific context, defaulting to crashed thread
@@ -978,9 +972,9 @@ build_stacktrace_for_thread(
         fp = thread->state.__ss.__rbp;
         sp = thread->state.__ss.__rsp;
 #    elif defined(__aarch64__)
-        ip = SENTRY__STRIP_PAC(SENTRY__ARM64_GET_PC(thread->state.__ss));
-        fp = SENTRY__STRIP_PAC(SENTRY__ARM64_GET_FP(thread->state.__ss));
-        sp = SENTRY__STRIP_PAC(SENTRY__ARM64_GET_SP(thread->state.__ss));
+        ip = sentry__strip_pac(SENTRY__ARM64_GET_PC(thread->state.__ss));
+        fp = sentry__strip_pac(SENTRY__ARM64_GET_FP(thread->state.__ss));
+        sp = sentry__strip_pac(SENTRY__ARM64_GET_SP(thread->state.__ss));
 #    endif
 
         SENTRY_TRACEF("Thread %zu: IP=0x%llx FP=0x%llx SP=0x%llx", idx,
@@ -1341,8 +1335,8 @@ build_stacktrace_for_thread(
                 break;
             }
 #endif
-            saved_fp = SENTRY__STRIP_PAC(saved_fp);
-            return_addr = SENTRY__STRIP_PAC(return_addr);
+            saved_fp = sentry__strip_pac(saved_fp);
+            return_addr = sentry__strip_pac(return_addr);
 
             SENTRY_TRACEF("Frame %d: FP=0x%llx saved_fp=0x%llx ret=0x%llx",
                 walk_count, (unsigned long long)current_fp,
