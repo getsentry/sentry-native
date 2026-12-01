@@ -357,7 +357,7 @@ capture_frame_pointer_stack(
             break;
         }
         uintptr_t next = pair[0];
-        uintptr_t ret = pair[1];
+        uintptr_t ret = sentry__strip_pac(pair[1]);
         if (!ret) {
             break;
         }
