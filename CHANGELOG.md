@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Features**:
+
+- Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
+
 **Fixes**:
 
 - Drop the outdated 1 GiB size limit for TUS attachment uploads. ([#2352](https://github.com/getsentry/sentry-native/pull/2352))
