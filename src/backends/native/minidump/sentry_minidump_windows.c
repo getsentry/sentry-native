@@ -48,11 +48,6 @@ typedef struct {
     diag_context_chunk_t xstate;
 } diag_context_ex_t;
 
-typedef struct {
-    BOOL ignore;
-    int failures;
-} diag_callback_state_t;
-
 static void
 diag_log_process(HANDLE process, const char *when)
 {
@@ -124,39 +119,52 @@ diag_log_target(HANDLE process, const sentry_crash_context_t *ctx)
         context ? (long long)stack_base - (long long)context : 0LL);
 }
 
-static BOOL CALLBACK
-diag_minidump_callback(PVOID param, PMINIDUMP_CALLBACK_INPUT input,
-    PMINIDUMP_CALLBACK_OUTPUT output)
+static void
+diag_try(HANDLE process, HANDLE file, MINIDUMP_TYPE dump_type,
+    const sentry_crash_context_t *ctx, PCONTEXT context, const char *name)
 {
-    diag_callback_state_t *state = param;
-    switch (input->CallbackType) {
-    case IncludeModuleCallback:
-    case IncludeThreadCallback:
-    case ModuleCallback:
-    case ThreadExCallback:
-        return TRUE;
-    case ThreadCallback:
-        SENTRY_WARNF(
-            "diag: dump thread %lu context_size=%lu stack=0x%llx-0x%llx",
-            input->Thread.ThreadId, input->Thread.SizeOfContext,
-            (unsigned long long)input->Thread.StackEnd,
-            (unsigned long long)input->Thread.StackBase);
-        return TRUE;
-    case ReadMemoryFailureCallback:
-        if (state->failures++ < 20) {
-            SENTRY_WARNF("diag: read failure at 0x%llx size=%lu status=0x%08lx",
-                (unsigned long long)input->ReadMemoryFailure.Offset,
-                input->ReadMemoryFailure.Bytes,
-                (unsigned long)input->ReadMemoryFailure.FailureStatus);
-        }
-        if (state->ignore) {
-            output->Status = S_OK;
-            return TRUE;
-        }
-        return FALSE;
-    default:
-        return FALSE;
+    EXCEPTION_RECORD record = ctx->platform.exception_record;
+    record.ExceptionRecord = NULL;
+    EXCEPTION_POINTERS pointers = { 0 };
+    pointers.ExceptionRecord = &record;
+    pointers.ContextRecord = context;
+    MINIDUMP_EXCEPTION_INFORMATION info = { 0 };
+    info.ThreadId = ctx->crashed_tid;
+    info.ExceptionPointers = &pointers;
+    info.ClientPointers = FALSE;
+    LARGE_INTEGER offset = { 0 };
+    SetFilePointerEx(file, offset, NULL, FILE_BEGIN);
+    SetEndOfFile(file);
+    BOOL success = MiniDumpWriteDump(
+        process, ctx->crashed_pid, file, dump_type, &info, NULL, NULL);
+    DWORD error = GetLastError();
+    SENTRY_WARNF("diag: variant %s flags=0x%08lx success=%d error=0x%08lx",
+        name, context->ContextFlags, success, error);
+}
+
+static void
+diag_try_contexts(HANDLE process, HANDLE file, MINIDUMP_TYPE dump_type,
+    const sentry_crash_context_t *ctx)
+{
+    diag_try(process, file, dump_type, ctx, (PCONTEXT)&ctx->platform.context,
+        "shmem");
+
+    CONTEXT copy = ctx->platform.context;
+    diag_try(process, file, dump_type, ctx, &copy, "copy");
+
+    DWORD len = 0;
+    DWORD all = (DWORD)(CONTEXT_ALL | CONTEXT_XSTATE);
+    (void)InitializeContext(NULL, all, NULL, &len);
+    void *buf = sentry_malloc(len);
+    PCONTEXT extended = NULL;
+    if (buf && InitializeContext(buf, all, &extended, &len)) {
+        memcpy(extended, &ctx->platform.context, sizeof(CONTEXT));
+        SetXStateFeaturesMask(extended, 0);
+        diag_try(process, file, dump_type, ctx, extended, "extended");
+    } else {
+        SENTRY_WARNF("diag: InitializeContext failed: %lu", GetLastError());
     }
+    sentry_free(buf);
 }
 #    endif
 
@@ -311,26 +319,7 @@ sentry__write_minidump(
 #    ifdef SENTRY_MINIDUMP_DIAG
     if (!success) {
         diag_log_process(process_handle, "after failure");
-        // log the failing reads with the copied context, then ignore them
-        for (int pass = 0; pass < 2; pass++) {
-            diag_callback_state_t state = { 0 };
-            state.ignore = pass == 1;
-            MINIDUMP_CALLBACK_INFORMATION callback = { 0 };
-            callback.CallbackRoutine = diag_minidump_callback;
-            callback.CallbackParam = &state;
-            exception_info.ExceptionPointers = &local_exception_pointers;
-            exception_info.ClientPointers = FALSE;
-            LARGE_INTEGER diag_offset = { 0 };
-            SetFilePointerEx(file_handle, diag_offset, NULL, FILE_BEGIN);
-            SetEndOfFile(file_handle);
-            BOOL diag_success
-                = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
-                    file_handle, dump_type, &exception_info, NULL, &callback);
-            DWORD diag_error = GetLastError();
-            SENTRY_WARNF("diag: pass ignore=%d success=%d error=0x%08lx "
-                         "read_failures=%d",
-                state.ignore, diag_success, diag_error, state.failures);
-        }
+        diag_try_contexts(process_handle, file_handle, dump_type, ctx);
     }
 #    endif
 
