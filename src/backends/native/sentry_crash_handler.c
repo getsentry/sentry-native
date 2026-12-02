@@ -1017,6 +1017,29 @@ daemon_handling:
 }
 
 static int
+set_crash_signal_handler(int signum, struct sigaction *previous)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sigemptyset(&sa.sa_mask);
+    sa.sa_sigaction = crash_signal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    if (g_crash_callback) {
+        sa.sa_flags |= SA_NODEFER;
+    }
+#    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+    // With CHAIN_AT_START, runtimes such as CoreCLR dispatch managed
+    // exceptions on the current stack. SIGSEGV keeps the alternate stack to
+    // handle stack overflows, and SIGABRT is captured first.
+    if (g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START
+        && signum != SIGSEGV && signum != SIGABRT) {
+        sa.sa_flags &= ~SA_ONSTACK;
+    }
+#    endif
+    return sigaction(signum, &sa, previous);
+}
+
+static int
 install_signal_handlers(sentry_crash_ipc_t *ipc, bool preload,
     sentry_handler_strategy_t strategy, void (*callback)(void))
 {
@@ -1045,19 +1068,10 @@ install_signal_handlers(sentry_crash_ipc_t *ipc, bool preload,
     }
 
     // Install signal handlers
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sigemptyset(&sa.sa_mask);
-    sa.sa_sigaction = crash_signal_handler;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    if (g_crash_callback) {
-        sa.sa_flags |= SA_NODEFER;
-    }
-
     size_t installed_count = 0;
     for (size_t i = 0; i < g_crash_signal_count; i++) {
         int sig = g_crash_signals[i];
-        if (sigaction(sig, &sa, &g_previous_handlers[i]) < 0) {
+        if (set_crash_signal_handler(sig, &g_previous_handlers[i]) < 0) {
             SENTRY_WARNF("failed to install handler for signal %d: %s", sig,
                 strerror(errno));
             // Rollback all previously installed handlers
@@ -1130,19 +1144,10 @@ sentry__crash_handler_reinstall(void)
         return -1;
     }
 
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sigemptyset(&sa.sa_mask);
-    sa.sa_sigaction = crash_signal_handler;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    if (g_crash_callback) {
-        sa.sa_flags |= SA_NODEFER;
-    }
-
     for (size_t i = 0; i < g_crash_signal_count; i++) {
         struct sigaction previous;
         int sig = g_crash_signals[i];
-        if (sigaction(sig, &sa, &previous) < 0) {
+        if (set_crash_signal_handler(sig, &previous) < 0) {
             SENTRY_WARNF("failed to reinstall handler for signal %d: %s", sig,
                 strerror(errno));
             return -1;
