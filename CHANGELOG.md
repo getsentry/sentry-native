@@ -28,6 +28,7 @@
 - Native/Linux: fix a crash when listing modules during a concurrent `sentry_close()` without `process_vm_readv`, such as in Docker or QEMU. ([#2367](https://github.com/getsentry/sentry-native/pull/2367))
 - Apple: fix duplicate modules after re-initializing the SDK. ([#2373](https://github.com/getsentry/sentry-native/pull/2373))
 - Fix `DivideByZeroException` handling and stack overflow capture in .NET apps with `CHAIN_AT_START`. ([#2369](https://github.com/getsentry/sentry-native/pull/2369), [#2370](https://github.com/getsentry/sentry-native/pull/2370))
+- Native: fix signal chaining with `CHAIN_AT_START`. ([#2364](https://github.com/getsentry/sentry-native/pull/2364))
 
 ## 1.0.0-beta.2
 
