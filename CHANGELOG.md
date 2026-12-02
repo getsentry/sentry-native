@@ -19,6 +19,7 @@
 - Native/Android: fix the OS and device contexts in out-of-process crashes. ([#2354](https://github.com/getsentry/sentry-native/pull/2354))
 - Native/Windows: end the session as crashed and report `sentry_get_crashed_last_run()` for crashes captured via WER. ([#2359](https://github.com/getsentry/sentry-native/pull/2359))
 - Native: fix PAC-signed return addresses in out-of-process crashes on arm64 Linux and Android. ([#2360](https://github.com/getsentry/sentry-native/pull/2360))
+- Native/Windows: fix the crash context of fast-fails captured via WER when another thread crashes concurrently. ([#2363](https://github.com/getsentry/sentry-native/pull/2363))
 
 ## 1.0.0-beta.2
 
