@@ -132,6 +132,25 @@ typedef struct {
 #endif
 
 /**
+ * Strips pointer authentication bits from an address on arm64.
+ */
+static inline uint64_t
+sentry__strip_pac(uint64_t addr)
+{
+#if defined(SENTRY_PLATFORM_MACOS) && defined(__aarch64__)
+    return addr & 0x00007FFFFFFFFFFFULL;
+#elif (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID))     \
+    && defined(__aarch64__)
+    // xpaclri strips PAC bits from x30 and is a NOP without PAC
+    register uint64_t x30 __asm__("x30") = addr;
+    __asm__("hint #7" : "+r"(x30));
+    return x30;
+#else
+    return addr;
+#endif
+}
+
+/**
  * Crash state machine for atomic coordination between app and daemon
  */
 typedef enum {

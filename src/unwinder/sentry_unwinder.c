@@ -131,7 +131,7 @@ sentry__ptrace_attach_thread(pid_t tid)
     // sends SIGSTOP but the thread won't stop until it leaves uninterruptible
     // sleep, which may never happen.
     int status = 0;
-    int retries = 20;
+    int retries = 2000;
     for (;;) {
         pid_t waited = waitpid(tid, &status, __WALL | WNOHANG);
         if (waited == tid) {
@@ -148,7 +148,7 @@ sentry__ptrace_attach_thread(pid_t tid)
             ptrace(PTRACE_DETACH, tid, NULL, NULL);
             return false;
         }
-        usleep(100000);
+        usleep(1000);
     }
 
     if (!WIFSTOPPED(status)) {
