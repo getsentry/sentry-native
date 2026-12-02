@@ -2216,6 +2216,11 @@ SENTRY_TEST(crash_handler_chained_sigtrap)
 #if !defined(SENTRY_BACKEND_NATIVE) || !defined(SENTRY_PLATFORM_LINUX)
     SKIP_TEST();
 #else
+    // kcov traces with ptrace and consumes every SIGTRAP
+    const char *analyzer = getenv("RUN_ANALYZER");
+    if (analyzer && strstr(analyzer, "kcov")) {
+        SKIP_TEST();
+    }
     // fork() keeps the crash handlers out of the test process
     pid_t child = fork();
     TEST_ASSERT(child >= 0);
