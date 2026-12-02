@@ -97,12 +97,22 @@ class Program
             {
             }
         }
+        else if (args.Contains("stack-overflow"))
+        {
+            Console.WriteLine("overflow the stack from managed code");
+            Recurse(0);
+        }
         else if (args.Contains("unhandled-managed-exception"))
         {
             Console.WriteLine("dereference a NULL object from managed code (unhandled)");
             var s = default(string);
             var c = s!.Length;
         }
+    }
+
+    static int Recurse(int depth)
+    {
+        return Recurse(depth + 1) + 1;
     }
 
 #if !ANDROID

@@ -420,23 +420,32 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
     }
     sentry__enter_crash_handler();
     ucontext_t *uctx = (ucontext_t *)context;
+    bool chain_at_start
+        = g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START;
 
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
-    if (g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START
-        && signum != SIGABRT && uctx) {
+    if (chain_at_start && signum != SIGABRT && uctx) {
         uintptr_t ip = sentry__ucontext_get_ip(uctx);
         uintptr_t sp = sentry__ucontext_get_sp(uctx);
+        uintptr_t addr = (uintptr_t)info->si_addr;
+        uintptr_t page = (uintptr_t)getpagesize();
 
-        invoke_previous_signal_handler(signum, info, context);
+        if (signum == SIGSEGV && addr >= sp - page && addr < sp + page) {
+            // Capture stack overflows first, because the previous handler may
+            // never return from them.
+            chain_at_start = false;
+        } else {
+            invoke_previous_signal_handler(signum, info, context);
 
-        // If the previous handler changed the instruction or stack pointer,
-        // it converted the signal into a runtime-level exception and
-        // transferred execution away from the faulting instruction. In that
-        // case this was not a native crash for Sentry to capture.
-        if (ip != sentry__ucontext_get_ip(uctx)
-            || sp != sentry__ucontext_get_sp(uctx)) {
-            sentry__exit_crash_handler();
-            return;
+            // If the previous handler changed the instruction or stack
+            // pointer, it converted the signal into a runtime-level exception
+            // and transferred execution away from the faulting instruction. In
+            // that case this was not a native crash for Sentry to capture.
+            if (ip != sentry__ucontext_get_ip(uctx)
+                || sp != sentry__ucontext_get_sp(uctx)) {
+                sentry__exit_crash_handler();
+                return;
+            }
         }
     }
 #    endif
@@ -453,7 +462,7 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
             sentry__atomic_store(&g_preloaded, 0);
         }
         bool handled = false;
-        if (g_handler_strategy != SENTRY_HANDLER_STRATEGY_CHAIN_AT_START) {
+        if (!chain_at_start) {
             handled = invoke_previous_signal_handler(signum, info, context);
         }
         sentry__exit_crash_handler();
@@ -1000,7 +1009,7 @@ daemon_handling:
     sentry__leave_signal_handler();
     reset_signal_handlers();
 
-    if (g_handler_strategy != SENTRY_HANDLER_STRATEGY_CHAIN_AT_START) {
+    if (!chain_at_start) {
         invoke_previous_signal_handler(signum, info, context);
     }
 
