@@ -2199,3 +2199,37 @@ SENTRY_TEST(crash_handler_chained_jump)
     TEST_CHECK_INT_EQUAL(WEXITSTATUS(status), 0);
 #endif
 }
+
+#if defined(SENTRY_BACKEND_NATIVE) && defined(SENTRY_PLATFORM_LINUX)
+static volatile sig_atomic_t g_chained_count = 0;
+
+static void
+counting_signal_handler(int signum)
+{
+    (void)signum;
+    g_chained_count++;
+}
+#endif
+
+SENTRY_TEST(crash_handler_chained_sigtrap)
+{
+#if !defined(SENTRY_BACKEND_NATIVE) || !defined(SENTRY_PLATFORM_LINUX)
+    SKIP_TEST();
+#else
+    // fork() keeps the crash handlers out of the test process
+    pid_t child = fork();
+    TEST_ASSERT(child >= 0);
+    if (child == 0) {
+        // like a debugger, which resumes after a breakpoint or a single-step
+        signal(SIGTRAP, counting_signal_handler);
+        sentry__crash_handler_init(
+            new_test_ipc(), SENTRY_HANDLER_STRATEGY_CHAIN_AT_START, NULL);
+        raise(SIGTRAP);
+        _exit(g_chained_count);
+    }
+    int status = 0;
+    TEST_CHECK_INT_EQUAL(waitpid(child, &status, 0), child);
+    TEST_CHECK(WIFEXITED(status));
+    TEST_CHECK_INT_EQUAL(WEXITSTATUS(status), 1);
+#endif
+}
