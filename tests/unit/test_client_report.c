@@ -271,6 +271,10 @@ SENTRY_TEST(client_report_cache_overflow)
     TEST_ASSERT(!!cache_path);
     TEST_ASSERT(sentry__path_remove_all(cache_path) == 0);
     TEST_ASSERT(sentry__path_create_dir_all(cache_path) == 0);
+    sentry_path_t *tmp_path
+        = sentry__path_join_str(options->database_path, "tmp");
+    TEST_ASSERT(!!tmp_path);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_path) == 0);
 
     for (size_t i = 0; i < 2; i++) {
         sentry_uuid_t event_id = sentry_uuid_new_v4();
@@ -278,7 +282,9 @@ SENTRY_TEST(client_report_cache_overflow)
         TEST_ASSERT(!!envelope);
         sentry_value_t event = sentry__value_new_event_with_id(&event_id);
         sentry__envelope_add_event(envelope, event, NULL);
-        TEST_ASSERT(sentry__envelope_write_to_cache(envelope, cache_path) == 0);
+        TEST_ASSERT(
+            sentry__envelope_write_to_cache(envelope, cache_path, tmp_path)
+            == 0);
         sentry_envelope_free(envelope);
     }
 
@@ -312,6 +318,7 @@ SENTRY_TEST(client_report_cache_overflow)
     sentry_value_decref(value);
     sentry_envelope_free(carrier);
     sentry__path_free(cache_path);
+    sentry__path_free(tmp_path);
     sentry_options_free(options);
     sentry__client_report_reset();
 }

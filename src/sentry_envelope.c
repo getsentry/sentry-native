@@ -986,8 +986,9 @@ done:
 
     if (failed) {
         SENTRY_WARN("envelope write failed");
-        // Best-effort cleanup for detected partial writes. A process crash
-        // during writing can still leave a partial file behind.
+        // Best-effort cleanup for detected partial writes. This is not an
+        // atomic publication guarantee; a process crash during writing can
+        // still leave a partial file behind.
         sentry__path_remove(path);
     }
     sentry__jsonwriter_free(jw);
@@ -997,20 +998,20 @@ done:
 }
 
 /**
- * Writes to a temp file next to `path` and moves it to `path` on success, so
+ * Writes to a temp file in `tmp_dir` and moves it to `path` on success, so
  * that readers never see a partial file and a failed write keeps the old one.
  */
 static int
 envelope_write_to_path_atomic(const sentry_envelope_t *envelope,
-    const sentry_path_t *path, envelope_item_writer_fn item_writer, void *data)
+    const sentry_path_t *path, const sentry_path_t *tmp_dir,
+    envelope_item_writer_fn item_writer, void *data)
 {
-    // unique per write, because two threads can write the same path
+    // unique per write, because concurrent writes can target the same name
     sentry_uuid_t uuid = sentry_uuid_new_v4();
-    char suffix[42] = { '.' };
-    sentry_uuid_as_string(&uuid, suffix + 1);
-    memcpy(suffix + 37, ".tmp", 5);
+    char name[37];
+    sentry_uuid_as_string(&uuid, name);
 
-    sentry_path_t *tmp_path = sentry__path_append_str(path, suffix);
+    sentry_path_t *tmp_path = sentry__path_join_str(tmp_dir, name);
     if (!tmp_path) {
         return 1;
     }
@@ -1029,7 +1030,17 @@ MUST_USE int
 sentry_envelope_write_to_path(
     const sentry_envelope_t *envelope, const sentry_path_t *path)
 {
-    return envelope_write_to_path_atomic(envelope, path, NULL, NULL);
+    return envelope_write_to_path(envelope, path, NULL, NULL);
+}
+
+MUST_USE int
+sentry__envelope_write_to_path_atomic(const sentry_envelope_t *envelope,
+    const sentry_path_t *path, const sentry_path_t *tmp_dir)
+{
+    if (!envelope || !path || !tmp_dir) {
+        return 1;
+    }
+    return envelope_write_to_path_atomic(envelope, path, tmp_dir, NULL, NULL);
 }
 
 int
@@ -1041,9 +1052,7 @@ sentry_envelope_write_to_file_n(
     }
     sentry_path_t *path_obj = sentry__path_from_str_n(path, path_len);
 
-    // Write in place, because the sentry-java outbox watcher only picks up
-    // files on `CLOSE_WRITE` and misses files moved into the outbox.
-    int rv = envelope_write_to_path(envelope, path_obj, NULL, NULL);
+    int rv = sentry_envelope_write_to_path(envelope, path_obj);
 
     sentry__path_free(path_obj);
 
@@ -1319,10 +1328,10 @@ write_minidump(const sentry_envelope_item_t *item, void *data)
 }
 
 int
-sentry__envelope_write_to_cache(
-    const sentry_envelope_t *envelope, const sentry_path_t *cache_dir)
+sentry__envelope_write_to_cache(const sentry_envelope_t *envelope,
+    const sentry_path_t *cache_dir, const sentry_path_t *tmp_dir)
 {
-    if (!envelope || !cache_dir) {
+    if (!envelope || !cache_dir || !tmp_dir) {
         return 1;
     }
 
@@ -1356,7 +1365,7 @@ sentry__envelope_write_to_cache(
     minidump_writer_t ctx = { cache_dir, &event_id, 0 };
 
     int rv = envelope_write_to_path_atomic(
-        materialized, path, write_minidump, &ctx);
+        materialized, path, tmp_dir, write_minidump, &ctx);
     sentry__path_free(path);
     if (materialized != envelope) {
         sentry_envelope_free(materialized);

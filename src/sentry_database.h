@@ -13,6 +13,7 @@ typedef struct sentry_run_s {
     sentry_path_t *session_path;
     sentry_path_t *external_path;
     sentry_path_t *cache_path;
+    sentry_path_t *tmp_path;
     sentry_filelock_t *lock;
     long refcount;
     long retain; // (atomic) bool

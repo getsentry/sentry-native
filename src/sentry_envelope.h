@@ -182,20 +182,28 @@ void sentry__envelope_serialize_into_stringbuilder(
     const sentry_envelope_t *envelope, sentry_stringbuilder_t *sb);
 
 /**
- * Serialize the envelope to a temp file next to `path`, and move it to `path`
- * on success. A failed write leaves an existing file at `path` as it was.
+ * Serialize the envelope, and write it to a new file at `path`.
  * The envelope can later be loaded using `sentry__envelope_from_path`.
  */
 MUST_USE int sentry_envelope_write_to_path(
     const sentry_envelope_t *envelope, const sentry_path_t *path);
 
 /**
+ * Serialize the envelope to a new file in `tmp_dir`, and move it to `path` on
+ * success. A failed write leaves an existing file at `path` as it was.
+ */
+MUST_USE int sentry__envelope_write_to_path_atomic(
+    const sentry_envelope_t *envelope, const sentry_path_t *path,
+    const sentry_path_t *tmp_dir);
+
+/**
  * Cache the envelope unless it already exists in the cache directory.
  * Minidump attachments are extracted as separate `<uuid>.dmp` files
  * alongside the `<uuid>.envelope` (and excluded from the envelope file).
+ * The envelope file is written to `tmp_dir` first and then moved.
  */
-int sentry__envelope_write_to_cache(
-    const sentry_envelope_t *envelope, const sentry_path_t *cache_dir);
+int sentry__envelope_write_to_cache(const sentry_envelope_t *envelope,
+    const sentry_path_t *cache_dir, const sentry_path_t *tmp_dir);
 
 bool sentry__envelope_is_raw(const sentry_envelope_t *envelope);
 

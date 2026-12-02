@@ -979,8 +979,10 @@ SENTRY_TEST(attachment_ref_copy)
         cache_dir, "c993afb6-b4ac-48a6-b61b-2558e601d65d.envelope");
     sentry__path_remove(cached_envelope);
 
+    sentry_path_t *tmp_dir = sentry__path_join_str(db_path, "tmp");
     TEST_CHECK_INT_EQUAL(
-        sentry__envelope_write_to_cache(envelope, cache_dir), 0);
+        sentry__envelope_write_to_cache(envelope, cache_dir, tmp_dir), 0);
+    sentry__path_free(tmp_dir);
     size_t cached_len = 0;
     char *cached_payload = sentry__path_read_to_buffer(cached, &cached_len);
     TEST_ASSERT(!!cached_payload);
@@ -1389,7 +1391,8 @@ count_files(const sentry_path_t *dir)
 #if defined(SENTRY_PLATFORM_UNIX) && !defined(SENTRY_PLATFORM_ANDROID)         \
     && !defined(SENTRY_PLATFORM_PS) && !defined(SENTRY_PLATFORM_NX)
 static int
-write_envelope_over_fsize_limit(const sentry_path_t *path)
+write_envelope_over_fsize_limit(
+    const sentry_path_t *path, const sentry_path_t *tmp_dir)
 {
     sentry_envelope_t *envelope = sentry__envelope_new(NULL);
     TEST_ASSERT(!!envelope);
@@ -1418,7 +1421,7 @@ write_envelope_over_fsize_limit(const sentry_path_t *path)
             _exit(2);
         }
 
-        _exit(sentry_envelope_write_to_path(envelope, path));
+        _exit(sentry__envelope_write_to_path_atomic(envelope, path, tmp_dir));
     }
     sentry_envelope_free(envelope);
 
@@ -1439,20 +1442,23 @@ SENTRY_TEST(write_envelope_keeps_old_file_on_failure)
         = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-keeps-old");
     TEST_ASSERT(!!dir);
     TEST_ASSERT(sentry__path_remove_all(dir) == 0);
-    TEST_ASSERT(sentry__path_create_dir_all(dir) == 0);
+    sentry_path_t *tmp_dir = sentry__path_join_str(dir, "tmp");
+    TEST_ASSERT(!!tmp_dir);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_dir) == 0);
     sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
     TEST_ASSERT(!!path);
     TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
 
-    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path), 1);
+    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path, tmp_dir), 1);
 
     char *content = sentry__path_read_to_buffer(path, NULL);
     TEST_CHECK_STRING_EQUAL(content, "old");
-    TEST_CHECK_INT_EQUAL(count_files(dir), 1);
+    TEST_CHECK_INT_EQUAL(count_files(tmp_dir), 0);
 
     sentry_free(content);
     sentry__path_remove_all(dir);
     sentry__path_free(path);
+    sentry__path_free(tmp_dir);
     sentry__path_free(dir);
 #endif
 }
@@ -1467,17 +1473,20 @@ SENTRY_TEST(write_envelope_leaves_no_file_on_failure)
         = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-leaves-none");
     TEST_ASSERT(!!dir);
     TEST_ASSERT(sentry__path_remove_all(dir) == 0);
-    TEST_ASSERT(sentry__path_create_dir_all(dir) == 0);
+    sentry_path_t *tmp_dir = sentry__path_join_str(dir, "tmp");
+    TEST_ASSERT(!!tmp_dir);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_dir) == 0);
     sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
     TEST_ASSERT(!!path);
 
-    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path), 1);
+    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path, tmp_dir), 1);
 
     TEST_CHECK(!sentry__path_is_file(path));
-    TEST_CHECK_INT_EQUAL(count_files(dir), 0);
+    TEST_CHECK_INT_EQUAL(count_files(tmp_dir), 0);
 
     sentry__path_remove_all(dir);
     sentry__path_free(path);
+    sentry__path_free(tmp_dir);
     sentry__path_free(dir);
 #endif
 }
@@ -1493,20 +1502,24 @@ SENTRY_TEST(write_envelope_replaces_old_file)
         = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-replaces-old");
     TEST_ASSERT(!!dir);
     TEST_ASSERT(sentry__path_remove_all(dir) == 0);
-    TEST_ASSERT(sentry__path_create_dir_all(dir) == 0);
+    sentry_path_t *tmp_dir = sentry__path_join_str(dir, "tmp");
+    TEST_ASSERT(!!tmp_dir);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_dir) == 0);
     sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
     TEST_ASSERT(!!path);
     TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
 
-    TEST_CHECK_INT_EQUAL(sentry_envelope_write_to_path(envelope, path), 0);
+    TEST_CHECK_INT_EQUAL(
+        sentry__envelope_write_to_path_atomic(envelope, path, tmp_dir), 0);
 
     char *content = sentry__path_read_to_buffer(path, NULL);
     TEST_CHECK_STRING_EQUAL(content, SERIALIZED_ENVELOPE_STR);
-    TEST_CHECK_INT_EQUAL(count_files(dir), 1);
+    TEST_CHECK_INT_EQUAL(count_files(tmp_dir), 0);
 
     sentry_free(content);
     sentry__path_remove_all(dir);
     sentry__path_free(path);
+    sentry__path_free(tmp_dir);
     sentry__path_free(dir);
     sentry_envelope_free(envelope);
     sentry_close();
