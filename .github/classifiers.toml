@@ -51,5 +51,6 @@ kind = "samples"
 [[kind]]
 paths = [
   ".clang-format", ".codechecker-ignore", ".codechecker-suppress", ".codecov.yml",
+  "Makefile", ".editorconfig", ".gitignore", ".vscode/**"
 ]
 kind = "dev-tooling"
