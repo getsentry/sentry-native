@@ -418,7 +418,6 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
     if (g_crash_callback) {
         g_crash_callback();
     }
-    sentry__enter_crash_handler();
     ucontext_t *uctx = (ucontext_t *)context;
     bool chain_at_start
         = g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START;
@@ -443,13 +442,13 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
             // that case this was not a native crash for Sentry to capture.
             if (ip != sentry__ucontext_get_ip(uctx)
                 || sp != sentry__ucontext_get_sp(uctx)) {
-                sentry__exit_crash_handler();
                 return;
             }
         }
     }
 #    endif
 
+    sentry__enter_crash_handler();
     sentry_crash_ipc_t *ipc = g_crash_ipc;
     if (!uctx || !ipc || !ipc->shmem) {
         // No context or IPC available, forward to the previous handler
