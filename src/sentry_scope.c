@@ -532,8 +532,9 @@ init_global_scope(const sentry_options_t *options)
             continue;
         }
         if (sentry_value_is_null(integrations)) {
-            integrations = sentry_value_new_list();
-            sentry_value_set_by_key(sdk, "integrations", integrations);
+            sentry_value_set_by_key(
+                sdk, "integrations", sentry_value_new_list());
+            integrations = sentry_value_get_by_key(sdk, "integrations");
         }
         sentry_value_append(integrations, sentry_value_new_string(name));
     }
