@@ -1374,6 +1374,144 @@ SENTRY_TEST(write_envelope_partial_write_fails)
 #endif
 }
 
+static int
+count_files(const sentry_path_t *dir)
+{
+    int count = 0;
+    sentry_pathiter_t *iter = sentry__path_iter_directory(dir);
+    while (iter && sentry__pathiter_next(iter) != NULL) {
+        count++;
+    }
+    sentry__pathiter_free(iter);
+    return count;
+}
+
+#if defined(SENTRY_PLATFORM_UNIX) && !defined(SENTRY_PLATFORM_ANDROID)         \
+    && !defined(SENTRY_PLATFORM_PS) && !defined(SENTRY_PLATFORM_NX)
+static int
+write_envelope_over_fsize_limit(const sentry_path_t *path)
+{
+    sentry_envelope_t *envelope = sentry__envelope_new(NULL);
+    TEST_ASSERT(!!envelope);
+
+    size_t big_len = 40000;
+    char *big_buf = sentry_malloc(big_len);
+    TEST_ASSERT(!!big_buf);
+    memset(big_buf, 'X', big_len);
+    sentry__envelope_add_from_buffer(envelope, big_buf, big_len, "attachment");
+    sentry_free(big_buf);
+
+    // fork() isolates the RLIMIT_FSIZE setting from the test suite
+    pid_t pid = fork();
+    TEST_ASSERT(pid >= 0);
+
+    if (pid == 0) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = sigxfsz_noop;
+        sigaction(SIGXFSZ, &sa, NULL);
+
+        struct rlimit rl;
+        rl.rlim_cur = 512;
+        rl.rlim_max = 512;
+        if (setrlimit(RLIMIT_FSIZE, &rl) != 0) {
+            _exit(2);
+        }
+
+        _exit(sentry_envelope_write_to_path(envelope, path));
+    }
+    sentry_envelope_free(envelope);
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    TEST_ASSERT(WIFEXITED(status));
+    return WEXITSTATUS(status);
+}
+#endif
+
+SENTRY_TEST(write_envelope_keeps_old_file_on_failure)
+{
+#if !defined(SENTRY_PLATFORM_UNIX) || defined(SENTRY_PLATFORM_ANDROID)         \
+    || defined(SENTRY_PLATFORM_PS) || defined(SENTRY_PLATFORM_NX)
+    SKIP_TEST();
+#else
+    sentry_path_t *dir
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-keeps-old");
+    TEST_ASSERT(!!dir);
+    TEST_ASSERT(sentry__path_remove_all(dir) == 0);
+    TEST_ASSERT(sentry__path_create_dir_all(dir) == 0);
+    sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
+    TEST_ASSERT(!!path);
+    TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
+
+    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path), 1);
+
+    char *content = sentry__path_read_to_buffer(path, NULL);
+    TEST_CHECK_STRING_EQUAL(content, "old");
+    TEST_CHECK_INT_EQUAL(count_files(dir), 1);
+
+    sentry_free(content);
+    sentry__path_remove_all(dir);
+    sentry__path_free(path);
+    sentry__path_free(dir);
+#endif
+}
+
+SENTRY_TEST(write_envelope_leaves_no_file_on_failure)
+{
+#if !defined(SENTRY_PLATFORM_UNIX) || defined(SENTRY_PLATFORM_ANDROID)         \
+    || defined(SENTRY_PLATFORM_PS) || defined(SENTRY_PLATFORM_NX)
+    SKIP_TEST();
+#else
+    sentry_path_t *dir
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-leaves-none");
+    TEST_ASSERT(!!dir);
+    TEST_ASSERT(sentry__path_remove_all(dir) == 0);
+    TEST_ASSERT(sentry__path_create_dir_all(dir) == 0);
+    sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
+    TEST_ASSERT(!!path);
+
+    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path), 1);
+
+    TEST_CHECK(!sentry__path_is_file(path));
+    TEST_CHECK_INT_EQUAL(count_files(dir), 0);
+
+    sentry__path_remove_all(dir);
+    sentry__path_free(path);
+    sentry__path_free(dir);
+#endif
+}
+
+SENTRY_TEST(write_envelope_replaces_old_file)
+{
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)
+    SKIP_TEST();
+#endif
+    sentry_envelope_t *envelope = create_test_envelope();
+
+    sentry_path_t *dir
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-replaces-old");
+    TEST_ASSERT(!!dir);
+    TEST_ASSERT(sentry__path_remove_all(dir) == 0);
+    TEST_ASSERT(sentry__path_create_dir_all(dir) == 0);
+    sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
+    TEST_ASSERT(!!path);
+    TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
+
+    TEST_CHECK_INT_EQUAL(sentry_envelope_write_to_path(envelope, path), 0);
+
+    char *content = sentry__path_read_to_buffer(path, NULL);
+    TEST_CHECK_STRING_EQUAL(content, SERIALIZED_ENVELOPE_STR);
+    TEST_CHECK_INT_EQUAL(count_files(dir), 1);
+
+    sentry_free(content);
+    sentry__path_remove_all(dir);
+    sentry__path_free(path);
+    sentry__path_free(dir);
+    sentry_envelope_free(envelope);
+    sentry_close();
+}
+
 static size_t
 check_rate_limit(const char *header, const char *type1, const char *type2)
 {

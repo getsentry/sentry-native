@@ -182,7 +182,8 @@ void sentry__envelope_serialize_into_stringbuilder(
     const sentry_envelope_t *envelope, sentry_stringbuilder_t *sb);
 
 /**
- * Serialize the envelope, and write it to a new file at `path`.
+ * Serialize the envelope to a temp file next to `path`, and move it to `path`
+ * on success. A failed write leaves an existing file at `path` as it was.
  * The envelope can later be loaded using `sentry__envelope_from_path`.
  */
 MUST_USE int sentry_envelope_write_to_path(

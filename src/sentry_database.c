@@ -1108,6 +1108,15 @@ sentry__cleanup_cache(const sentry_options_t *options)
     sentry_pathiter_t *iter = sentry__path_iter_directory(cache_dir);
     const sentry_path_t *entry;
     while (iter && (entry = sentry__pathiter_next(iter)) != NULL) {
+        // prune 1h old temp files left by interrupted envelope writes
+        if (sentry__path_ends_with(entry, ".tmp")) {
+            time_t age = time(NULL) - sentry__path_get_mtime(entry);
+            if (age / 3600 > 0) {
+                sentry__path_remove(entry);
+            }
+            continue;
+        }
+
         if (sentry__path_is_dir(entry)
             || !sentry__path_ends_with(entry, ".envelope")) {
             continue;

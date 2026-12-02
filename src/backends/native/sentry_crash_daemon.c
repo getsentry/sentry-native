@@ -4603,10 +4603,10 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
             envelope = sentry__envelope_from_path(env_path);
         }
     }
-    sentry__path_free(env_path);
 
     if (!envelope) {
         SENTRY_WARN("Failed to read envelope file");
+        sentry__path_free(env_path);
         goto cleanup;
     }
 
@@ -4620,9 +4620,10 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
     if (!sentry__envelope_is_raw(envelope)
         && sentry__envelope_has_content_type(
             envelope, SENTRY_ATTACHMENT_REF_MIME)
-        && sentry_envelope_write_to_file(envelope, envelope_path) != 0) {
+        && sentry_envelope_write_to_path(envelope, env_path) != 0) {
         SENTRY_WARN("Failed to write envelope with attachment-refs");
     }
+    sentry__path_free(env_path);
 
 #if defined(SENTRY_PLATFORM_ANDROID)
     sentry_path_t *android_native_envelope_path

@@ -1369,3 +1369,42 @@ SENTRY_TEST(cache_write_raw_with_minidump)
     sentry__path_free(cache_path);
     sentry_close();
 }
+
+SENTRY_TEST(cache_prune_temp_files)
+{
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)
+    SKIP_TEST();
+#endif
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_init(options);
+
+    sentry_path_t *cache_path
+        = sentry__path_join_str(options->database_path, "cache");
+    TEST_ASSERT(!!cache_path);
+    TEST_ASSERT(sentry__path_remove_all(cache_path) == 0);
+    TEST_ASSERT(sentry__path_create_dir_all(cache_path) == 0);
+
+    time_t now = time(NULL);
+    sentry_path_t *old_tmp = sentry__path_join_str(cache_path,
+        "c993afb6-b4ac-48a6-b61b-2558e601d65d.envelope."
+        "97e8cc2b-94f6-42ef-ae56-bc67015e7f22.tmp");
+    sentry_path_t *new_tmp = sentry__path_join_str(cache_path,
+        "1234567890-00-97e8cc2b-94f6-42ef-ae56-bc67015e7f22.envelope."
+        "c993afb6-b4ac-48a6-b61b-2558e601d65d.tmp");
+    TEST_ASSERT(!!old_tmp);
+    TEST_ASSERT(!!new_tmp);
+
+    TEST_ASSERT(sentry__path_touch(old_tmp) == 0);
+    TEST_ASSERT(sentry__path_touch(new_tmp) == 0);
+    TEST_ASSERT(set_file_mtime(old_tmp, now - 2 * 60 * 60) == 0);
+
+    sentry__cleanup_cache(options);
+
+    TEST_CHECK(!sentry__path_is_file(old_tmp));
+    TEST_CHECK(sentry__path_is_file(new_tmp));
+
+    sentry__path_free(old_tmp);
+    sentry__path_free(new_tmp);
+    sentry__path_free(cache_path);
+    sentry_close();
+}
