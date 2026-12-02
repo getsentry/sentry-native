@@ -2035,18 +2035,24 @@ SENTRY_TEST(crash_daemon_shutdown_during_crash)
 SENTRY_TEST(crash_ipc_notify_without_daemon)
 {
 #if !defined(SENTRY_BACKEND_NATIVE)                                            \
-    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID))
+    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)    \
+        || defined(SENTRY_PLATFORM_MACOS))
     SKIP_TEST();
 #else
     sentry_crash_ipc_t *ipc = new_test_ipc();
     // the daemon's ends are gone, as in a killed crash service
     close(ipc->message_fd[1]);
     ipc->message_fd[1] = -1;
+#    if defined(SENTRY_PLATFORM_MACOS)
+    close(ipc->notify_pipe[0]);
+    ipc->notify_pipe[0] = -1;
+#    else
     int notify_pipe[2];
     TEST_ASSERT(pipe(notify_pipe) == 0);
     close(notify_pipe[0]);
     TEST_ASSERT(dup2(notify_pipe[1], ipc->notify_fd) == ipc->notify_fd);
     close(notify_pipe[1]);
+#    endif
 
     void (*previous)(int) = signal(SIGPIPE, SIG_DFL);
     TEST_CHECK(!sentry__crash_ipc_notify(ipc));

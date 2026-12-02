@@ -803,6 +803,8 @@ sentry__crash_ipc_init_app(sentry_mutex_t *init_mutex)
 
     // Make write end non-blocking for signal-safe writes
     fcntl(ipc->notify_pipe[1], F_SETFL, O_NONBLOCK);
+    // Return EPIPE instead of raising SIGPIPE when the daemon is gone
+    fcntl(ipc->notify_pipe[1], F_SETNOSIGPIPE, 1);
 
     // Create pipe for daemon ready signal
     if (pipe(ipc->ready_pipe) < 0) {
