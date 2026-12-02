@@ -1297,6 +1297,14 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
 
     sentry_crash_context_t *ctx = ipc->shmem;
 
+    // Claim the crash before filling the context, which the WER module may
+    // already have claimed for a fast-fail on another thread
+    if (!sentry__atomic_compare_swap(&ctx->state, SENTRY_CRASH_STATE_READY,
+            SENTRY_CRASH_STATE_CRASHING)) {
+        sentry__exit_crash_handler();
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
     // Fill crash context
     ctx->crashed_pid = GetCurrentProcessId();
     ctx->crashed_tid = GetCurrentThreadId();
@@ -1322,10 +1330,7 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
     ctx->platform.threads[0].thread_id = GetCurrentThreadId();
     ctx->platform.threads[0].context = *exception_info->ContextRecord;
 
-    if (sentry__atomic_compare_swap(&ctx->state, SENTRY_CRASH_STATE_READY,
-            SENTRY_CRASH_STATE_CRASHING)) {
-        sentry__crash_ipc_notify(ipc);
-    }
+    sentry__crash_ipc_notify(ipc);
 
     capture_windows_stack(&ctx->capture, exception_info->ContextRecord);
 
