@@ -895,6 +895,42 @@ def test_tus_crash_native_retry(cmake, httpserver):
     assert list(cache_dir.glob(f"{event_id}-*"))
 
 
+@pytest.mark.skipif(not has_native or is_qemu, reason="native backend not available")
+def test_tus_crash_native_on_crashed_last_run(cmake, httpserver):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    httpserver.expect_oneshot_request("/api/123456/upload/").respond_with_data(
+        "", status=503
+    )
+
+    run_crash(
+        tmp_path,
+        "sentry_test_integration",
+        [
+            "log",
+            "http-retry",
+            "on-crashed-last-run",
+            "large-attachment",
+            "crash",
+            # extra time for slow sanitizer runners
+            "shutdown-timeout",
+            "10000",
+        ],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+        wait_for_daemon=True,
+    )
+
+    # the crash envelope kept for the callback has the attachment-ref
+    run_dirs = list((tmp_path / ".sentry-native").glob("*.run"))
+    assert len(run_dirs) == 1
+    envelope = Envelope.deserialize(
+        (run_dirs[0] / "__sentry-crash.envelope").read_bytes()
+    )
+    assert any(
+        item.headers.get("content_type") == "application/vnd.sentry.attachment-ref+json"
+        for item in envelope
+    )
+
+
 @pytest.mark.parametrize("status", [400, 404, 410])
 @pytest.mark.parametrize("chunked", [True, False], ids=["chunked", "single"])
 def test_tus_recreate_after_head_404(cmake, httpserver, status, chunked):

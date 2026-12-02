@@ -4615,6 +4615,15 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
         add_minidump_ref(envelope, options, minidump_path, run_folder);
     }
 
+    // Keep the attachment-refs in the crash envelope for the next launch.
+    // Adding them materializes the envelope.
+    if (!sentry__envelope_is_raw(envelope)
+        && sentry__envelope_has_content_type(
+            envelope, SENTRY_ATTACHMENT_REF_MIME)
+        && sentry_envelope_write_to_file(envelope, envelope_path) != 0) {
+        SENTRY_WARN("Failed to write envelope with attachment-refs");
+    }
+
 #if defined(SENTRY_PLATFORM_ANDROID)
     sentry_path_t *android_native_envelope_path
         = make_run_envelope_path(options->run, envelope);
