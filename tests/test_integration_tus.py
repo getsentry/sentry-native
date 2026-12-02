@@ -895,7 +895,7 @@ def test_tus_crash_native_retry(cmake, httpserver):
     assert list(cache_dir.glob(f"{event_id}-*"))
 
 
-@pytest.mark.parametrize("status", [404, 410])
+@pytest.mark.parametrize("status", [400, 404, 410])
 @pytest.mark.parametrize("chunked", [True, False], ids=["chunked", "single"])
 def test_tus_recreate_after_head_404(cmake, httpserver, status, chunked):
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "none"})

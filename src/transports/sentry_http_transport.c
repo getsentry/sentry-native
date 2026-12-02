@@ -641,15 +641,20 @@ static bool
 tus_choose_chunk_size(const sentry_http_response_t *resp, size_t *chunk_size)
 {
     *chunk_size = 0;
-    if (!resp->upload_chunk_granularity || !resp->upload_min_chunk_size
-        || !resp->upload_max_chunk_size) {
+    // Chunk only with a granularity or min chunk size. Relay also sends a max
+    // chunk size for oneshot uploads, which need the whole file in one request.
+    if (!resp->upload_chunk_granularity && !resp->upload_min_chunk_size) {
         return true;
     }
 
-    size_t granularity, min, max;
-    if (!tus_parse_size(resp->upload_chunk_granularity, SIZE_MAX, &granularity)
-        || !tus_parse_size(resp->upload_min_chunk_size, SIZE_MAX, &min)
-        || !tus_parse_size(resp->upload_max_chunk_size, SIZE_MAX, &max)
+    size_t granularity = 1, min = 1, max = SIZE_MAX;
+    if ((resp->upload_chunk_granularity
+            && !tus_parse_size(
+                resp->upload_chunk_granularity, SIZE_MAX, &granularity))
+        || (resp->upload_min_chunk_size
+            && !tus_parse_size(resp->upload_min_chunk_size, SIZE_MAX, &min))
+        || (resp->upload_max_chunk_size
+            && !tus_parse_size(resp->upload_max_chunk_size, SIZE_MAX, &max))
         || !granularity || !min || min > max) {
         return false;
     }
@@ -727,7 +732,8 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
             && tus_parse_size(resp.upload_offset, file_size, &upload_offset);
         int status = resp.status_code;
         http_response_cleanup(&resp);
-        create = status == 404 || status == 410;
+        // Relay rejects upload locations older than an hour with 400.
+        create = status == 400 || status == 404 || status == 410;
         if (!create && !valid_offset) {
             sentry__path_free(att_file);
             return tus_status_result(status);
