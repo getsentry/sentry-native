@@ -3026,9 +3026,9 @@ sentry__write_minidump(
     // fallback explicitly zeros data_size and rva (in addition to the type)
     // so a partially-written entry can't end up with data_size > 0 and
     // rva = 0 — which would point parsers at the minidump header.
-#    define NULLIFY_DIR_ENTRY(idx, type)                                       \
+#    define NULLIFY_DIR_ENTRY(idx)                                             \
         do {                                                                   \
-            directories[(idx)].stream_type = (type);                           \
+            directories[(idx)].stream_type = 0;                                \
             directories[(idx)].data_size = 0;                                  \
             directories[(idx)].rva = 0;                                        \
         } while (0)
@@ -3036,57 +3036,57 @@ sentry__write_minidump(
     SENTRY_DEBUG("writing linux proc status stream");
     if (write_linux_proc_status_stream(writer, &directories[5]) < 0) {
         SENTRY_WARN("failed to write linux proc status stream");
-        NULLIFY_DIR_ENTRY(5, MINIDUMP_STREAM_LINUX_PROC_STATUS);
+        NULLIFY_DIR_ENTRY(5);
     }
 
     SENTRY_DEBUG("writing linux maps stream");
     if (write_linux_maps_stream(writer, &directories[6]) < 0) {
         SENTRY_WARN("failed to write linux maps stream");
-        NULLIFY_DIR_ENTRY(6, MINIDUMP_STREAM_LINUX_MAPS);
+        NULLIFY_DIR_ENTRY(6);
     }
 
     // Write thread names stream (matches Crashpad format)
     SENTRY_DEBUG("writing thread names stream");
     if (write_thread_names_stream(writer, &directories[7]) < 0) {
         SENTRY_WARN("failed to write thread names stream");
-        NULLIFY_DIR_ENTRY(7, MINIDUMP_STREAM_THREAD_NAMES);
+        NULLIFY_DIR_ENTRY(7);
     }
 
     SENTRY_DEBUG("writing linux auxv stream");
     if (write_linux_auxv_stream(writer, &directories[8]) < 0) {
         SENTRY_WARN("failed to write linux auxv stream");
-        NULLIFY_DIR_ENTRY(8, MINIDUMP_STREAM_LINUX_AUXV);
+        NULLIFY_DIR_ENTRY(8);
     }
 
     SENTRY_DEBUG("writing linux cpu info stream");
     if (write_linux_cpu_info_stream(writer, &directories[9]) < 0) {
         SENTRY_DEBUG("linux cpu info stream unavailable");
-        NULLIFY_DIR_ENTRY(9, MINIDUMP_STREAM_LINUX_CPU_INFO);
+        NULLIFY_DIR_ENTRY(9);
     }
 
     SENTRY_DEBUG("writing linux lsb release stream");
     if (write_linux_lsb_release_stream(writer, &directories[10]) < 0) {
         // Many distros don't ship /etc/lsb-release; this is expected.
         SENTRY_DEBUG("linux lsb release stream unavailable");
-        NULLIFY_DIR_ENTRY(10, MINIDUMP_STREAM_LINUX_LSB_RELEASE);
+        NULLIFY_DIR_ENTRY(10);
     }
 
     SENTRY_DEBUG("writing linux cmd line stream");
     if (write_linux_cmd_line_stream(writer, &directories[11]) < 0) {
         SENTRY_DEBUG("linux cmd line stream unavailable");
-        NULLIFY_DIR_ENTRY(11, MINIDUMP_STREAM_LINUX_CMD_LINE);
+        NULLIFY_DIR_ENTRY(11);
     }
 
     SENTRY_DEBUG("writing linux environ stream");
     if (write_linux_environ_stream(writer, &directories[12]) < 0) {
         SENTRY_DEBUG("linux environ stream unavailable");
-        NULLIFY_DIR_ENTRY(12, MINIDUMP_STREAM_LINUX_ENVIRON);
+        NULLIFY_DIR_ENTRY(12);
     }
 
     SENTRY_DEBUG("writing linux dso debug stream");
     if (write_linux_dso_debug_stream(writer, &directories[13]) < 0) {
         SENTRY_WARN("failed to write linux dso debug stream");
-        NULLIFY_DIR_ENTRY(13, MINIDUMP_STREAM_LINUX_DSO_DEBUG);
+        NULLIFY_DIR_ENTRY(13);
     }
 #    undef NULLIFY_DIR_ENTRY
 
