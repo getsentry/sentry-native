@@ -109,6 +109,10 @@ typedef struct {
 #define SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS                                  \
     100 // 100ms poll interval in exception handler
 
+// sentry-crash failure exit code, above the errno values that the forked
+// child exits with when exec fails
+#define SENTRY_CRASH_DAEMON_EXIT_FAILURE 255
+
 // Compatibility macros for arm64e (PAC - Pointer Authentication Codes).
 // On arm64e, __darwin_arm_thread_state64 uses opaque members for pointer
 // registers (__fp, __lr, __sp, __pc) and requires accessor macros.

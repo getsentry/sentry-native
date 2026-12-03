@@ -2360,7 +2360,7 @@ def test_native_daemon_start_failure(cmake, tmp_path_factory, daemon):
         # exits on the daemon's arguments
         shutil.copy2(shutil.which("hostname"), daemon_path)
     elif daemon == "exits":
-        daemon_path.write_text("#!/bin/sh\nexit 1\n")
+        daemon_path.write_text("#!/bin/sh\nexit 255\n")
         daemon_path.chmod(0o755)
 
     result = run(
