@@ -713,11 +713,13 @@ SENTRY_TEST(envelope_materialize)
     const char *path_str
         = SENTRY_TEST_PATH_PREFIX "sentry_test_envelope_materialize";
     sentry_path_t *path = sentry__path_from_str(path_str);
+    sentry_path_t *tmp_dir = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".");
 
     sentry_envelope_t *src = sentry__envelope_new(NULL);
     sentry__envelope_add_event(src, sentry_value_new_object(), NULL);
-    TEST_ASSERT(sentry_envelope_write_to_path(src, path) == 0);
+    TEST_ASSERT(sentry_envelope_write_to_path(src, path, tmp_dir) == 0);
     sentry_envelope_free(src);
+    sentry__path_free(tmp_dir);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);
     TEST_ASSERT(!!raw);
@@ -1287,7 +1289,9 @@ SENTRY_TEST(envelope_can_add_client_report)
     sentry__envelope_add_from_buffer(envelope, "{}", 2, "event");
     const char *path_str = SENTRY_TEST_PATH_PREFIX "sentry_test_raw";
     sentry_path_t *path = sentry__path_from_str(path_str);
-    TEST_CHECK_INT_EQUAL(sentry_envelope_write_to_path(envelope, path), 0);
+    TEST_CHECK_INT_EQUAL(
+        sentry_envelope_write_to_path(envelope, path, options->run->tmp_path),
+        0);
     sentry_envelope_free(envelope);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);
@@ -1421,7 +1425,7 @@ write_envelope_over_fsize_limit(
             _exit(2);
         }
 
-        _exit(sentry__envelope_write_to_path_atomic(envelope, path, tmp_dir));
+        _exit(sentry_envelope_write_to_path(envelope, path, tmp_dir));
     }
     sentry_envelope_free(envelope);
 
@@ -1510,7 +1514,7 @@ SENTRY_TEST(write_envelope_replaces_old_file)
     TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
 
     TEST_CHECK_INT_EQUAL(
-        sentry__envelope_write_to_path_atomic(envelope, path, tmp_dir), 0);
+        sentry_envelope_write_to_path(envelope, path, tmp_dir), 0);
 
     char *content = sentry__path_read_to_buffer(path, NULL);
     TEST_CHECK_STRING_EQUAL(content, SERIALIZED_ENVELOPE_STR);

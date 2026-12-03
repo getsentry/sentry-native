@@ -4620,7 +4620,7 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
     if (options->run && !sentry__envelope_is_raw(envelope)
         && sentry__envelope_has_content_type(
             envelope, SENTRY_ATTACHMENT_REF_MIME)
-        && sentry__envelope_write_to_path_atomic(
+        && sentry_envelope_write_to_path(
                envelope, env_path, options->run->tmp_path)
             != 0) {
         SENTRY_WARN("Failed to write envelope with attachment-refs");

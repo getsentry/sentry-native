@@ -339,8 +339,8 @@ write_envelope(const sentry_run_t *run, const sentry_path_t *path,
         return false;
     }
 
-    int rv = sentry__envelope_write_to_path_atomic(
-        envelope, output_path, run->tmp_path);
+    int rv
+        = sentry_envelope_write_to_path(envelope, output_path, run->tmp_path);
     sentry__path_free(output_path);
     if (rv) {
         SENTRY_WARN("writing envelope to file failed");
@@ -573,8 +573,7 @@ sentry__run_write_cache(
         return false;
     }
 
-    int rv
-        = sentry__envelope_write_to_path_atomic(envelope, path, run->tmp_path);
+    int rv = sentry_envelope_write_to_path(envelope, path, run->tmp_path);
     sentry__path_free(path);
     if (rv) {
         SENTRY_WARN("writing envelope to file failed");

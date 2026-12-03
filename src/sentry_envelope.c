@@ -1027,19 +1027,9 @@ envelope_write_to_path_atomic(const sentry_envelope_t *envelope,
 }
 
 MUST_USE int
-sentry_envelope_write_to_path(
-    const sentry_envelope_t *envelope, const sentry_path_t *path)
-{
-    return envelope_write_to_path(envelope, path, NULL, NULL);
-}
-
-MUST_USE int
-sentry__envelope_write_to_path_atomic(const sentry_envelope_t *envelope,
+sentry_envelope_write_to_path(const sentry_envelope_t *envelope,
     const sentry_path_t *path, const sentry_path_t *tmp_dir)
 {
-    if (!envelope || !path || !tmp_dir) {
-        return 1;
-    }
     return envelope_write_to_path_atomic(envelope, path, tmp_dir, NULL, NULL);
 }
 
@@ -1052,7 +1042,9 @@ sentry_envelope_write_to_file_n(
     }
     sentry_path_t *path_obj = sentry__path_from_str_n(path, path_len);
 
-    int rv = sentry_envelope_write_to_path(envelope, path_obj);
+    // Write in place, because the sentry-java outbox watcher only picks up
+    // files on `CLOSE_WRITE` and misses files moved into the outbox.
+    int rv = envelope_write_to_path(envelope, path_obj, NULL, NULL);
 
     sentry__path_free(path_obj);
 

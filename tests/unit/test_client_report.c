@@ -521,7 +521,9 @@ SENTRY_TEST(client_report_save_raw_envelope)
     sentry__envelope_add_from_buffer(structured, "{}", 2, "event");
     const char *path_str = SENTRY_TEST_PATH_PREFIX "sentry_test_cr_raw";
     sentry_path_t *path = sentry__path_from_str(path_str);
-    TEST_CHECK_INT_EQUAL(sentry_envelope_write_to_path(structured, path), 0);
+    TEST_CHECK_INT_EQUAL(
+        sentry_envelope_write_to_path(structured, path, options->run->tmp_path),
+        0);
     sentry_envelope_free(structured);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);
