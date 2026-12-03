@@ -716,7 +716,7 @@ SENTRY_TEST(envelope_materialize)
 
     sentry_envelope_t *src = sentry__envelope_new(NULL);
     sentry__envelope_add_event(src, sentry_value_new_object(), NULL);
-    TEST_ASSERT(sentry_envelope_write_to_path(src, path) == 0);
+    TEST_ASSERT(sentry_envelope_write_to_path(src, path, NULL) == 0);
     sentry_envelope_free(src);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);
@@ -980,7 +980,7 @@ SENTRY_TEST(attachment_ref_copy)
     sentry__path_remove(cached_envelope);
 
     TEST_CHECK_INT_EQUAL(
-        sentry__envelope_write_to_cache(envelope, cache_dir), 0);
+        sentry__envelope_write_to_cache(envelope, cache_dir, NULL), 0);
     size_t cached_len = 0;
     char *cached_payload = sentry__path_read_to_buffer(cached, &cached_len);
     TEST_ASSERT(!!cached_payload);
@@ -1285,7 +1285,8 @@ SENTRY_TEST(envelope_can_add_client_report)
     sentry__envelope_add_from_buffer(envelope, "{}", 2, "event");
     const char *path_str = SENTRY_TEST_PATH_PREFIX "sentry_test_raw";
     sentry_path_t *path = sentry__path_from_str(path_str);
-    TEST_CHECK_INT_EQUAL(sentry_envelope_write_to_path(envelope, path), 0);
+    TEST_CHECK_INT_EQUAL(
+        sentry_envelope_write_to_path(envelope, path, NULL), 0);
     sentry_envelope_free(envelope);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);
@@ -1372,6 +1373,155 @@ SENTRY_TEST(write_envelope_partial_write_fails)
     sentry_envelope_free(envelope);
     sentry_close();
 #endif
+}
+
+static int
+count_files(const sentry_path_t *dir)
+{
+    int count = 0;
+    sentry_pathiter_t *iter = sentry__path_iter_directory(dir);
+    while (iter && sentry__pathiter_next(iter) != NULL) {
+        count++;
+    }
+    sentry__pathiter_free(iter);
+    return count;
+}
+
+#if defined(SENTRY_PLATFORM_UNIX) && !defined(SENTRY_PLATFORM_ANDROID)         \
+    && !defined(SENTRY_PLATFORM_PS) && !defined(SENTRY_PLATFORM_NX)
+static int
+write_envelope_over_fsize_limit(
+    const sentry_path_t *path, const sentry_path_t *tmp_dir)
+{
+    sentry_envelope_t *envelope = sentry__envelope_new(NULL);
+    TEST_ASSERT(!!envelope);
+
+    size_t big_len = 40000;
+    char *big_buf = sentry_malloc(big_len);
+    TEST_ASSERT(!!big_buf);
+    memset(big_buf, 'X', big_len);
+    sentry__envelope_add_from_buffer(envelope, big_buf, big_len, "attachment");
+    sentry_free(big_buf);
+
+    // fork() isolates the RLIMIT_FSIZE setting from the test suite
+    pid_t pid = fork();
+    TEST_ASSERT(pid >= 0);
+
+    if (pid == 0) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = sigxfsz_noop;
+        sigaction(SIGXFSZ, &sa, NULL);
+
+        struct rlimit rl;
+        rl.rlim_cur = 512;
+        rl.rlim_max = 512;
+        if (setrlimit(RLIMIT_FSIZE, &rl) != 0) {
+            _exit(2);
+        }
+
+        _exit(sentry_envelope_write_to_path(envelope, path, tmp_dir));
+    }
+    sentry_envelope_free(envelope);
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    TEST_ASSERT(WIFEXITED(status));
+    return WEXITSTATUS(status);
+}
+#endif
+
+SENTRY_TEST(write_envelope_keeps_old_file_on_failure)
+{
+#if !defined(SENTRY_PLATFORM_UNIX) || defined(SENTRY_PLATFORM_ANDROID)         \
+    || defined(SENTRY_PLATFORM_PS) || defined(SENTRY_PLATFORM_NX)
+    SKIP_TEST();
+#else
+    sentry_path_t *dir
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-keeps-old");
+    TEST_ASSERT(!!dir);
+    TEST_ASSERT(sentry__path_remove_all(dir) == 0);
+    sentry_path_t *tmp_dir = sentry__path_join_str(dir, "tmp");
+    TEST_ASSERT(!!tmp_dir);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_dir) == 0);
+    sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
+    TEST_ASSERT(!!path);
+    TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
+
+    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path, tmp_dir), 1);
+
+    char *content = sentry__path_read_to_buffer(path, NULL);
+    TEST_CHECK_STRING_EQUAL(content, "old");
+    TEST_CHECK_INT_EQUAL(count_files(tmp_dir), 0);
+
+    sentry_free(content);
+    sentry__path_remove_all(dir);
+    sentry__path_free(path);
+    sentry__path_free(tmp_dir);
+    sentry__path_free(dir);
+#endif
+}
+
+SENTRY_TEST(write_envelope_leaves_no_file_on_failure)
+{
+#if !defined(SENTRY_PLATFORM_UNIX) || defined(SENTRY_PLATFORM_ANDROID)         \
+    || defined(SENTRY_PLATFORM_PS) || defined(SENTRY_PLATFORM_NX)
+    SKIP_TEST();
+#else
+    sentry_path_t *dir
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-leaves-none");
+    TEST_ASSERT(!!dir);
+    TEST_ASSERT(sentry__path_remove_all(dir) == 0);
+    sentry_path_t *tmp_dir = sentry__path_join_str(dir, "tmp");
+    TEST_ASSERT(!!tmp_dir);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_dir) == 0);
+    sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
+    TEST_ASSERT(!!path);
+
+    TEST_CHECK_INT_EQUAL(write_envelope_over_fsize_limit(path, tmp_dir), 1);
+
+    TEST_CHECK(!sentry__path_is_file(path));
+    TEST_CHECK_INT_EQUAL(count_files(tmp_dir), 0);
+
+    sentry__path_remove_all(dir);
+    sentry__path_free(path);
+    sentry__path_free(tmp_dir);
+    sentry__path_free(dir);
+#endif
+}
+
+SENTRY_TEST(write_envelope_replaces_old_file)
+{
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)
+    SKIP_TEST();
+#endif
+    sentry_envelope_t *envelope = create_test_envelope();
+
+    sentry_path_t *dir
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".write-replaces-old");
+    TEST_ASSERT(!!dir);
+    TEST_ASSERT(sentry__path_remove_all(dir) == 0);
+    sentry_path_t *tmp_dir = sentry__path_join_str(dir, "tmp");
+    TEST_ASSERT(!!tmp_dir);
+    TEST_ASSERT(sentry__path_create_dir_all(tmp_dir) == 0);
+    sentry_path_t *path = sentry__path_join_str(dir, "test.envelope");
+    TEST_ASSERT(!!path);
+    TEST_ASSERT(sentry__path_write_buffer(path, "old", 3) == 0);
+
+    TEST_CHECK_INT_EQUAL(
+        sentry_envelope_write_to_path(envelope, path, tmp_dir), 0);
+
+    char *content = sentry__path_read_to_buffer(path, NULL);
+    TEST_CHECK_STRING_EQUAL(content, SERIALIZED_ENVELOPE_STR);
+    TEST_CHECK_INT_EQUAL(count_files(tmp_dir), 0);
+
+    sentry_free(content);
+    sentry__path_remove_all(dir);
+    sentry__path_free(path);
+    sentry__path_free(tmp_dir);
+    sentry__path_free(dir);
+    sentry_envelope_free(envelope);
+    sentry_close();
 }
 
 static size_t

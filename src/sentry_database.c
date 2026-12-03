@@ -56,6 +56,17 @@ run_new(const sentry_path_t *database_path, sentry_path_t *run_path,
         return NULL;
     }
 
+    // `<db>/tmp`
+    sentry_path_t *tmp_path = sentry__path_join_str(database_path, "tmp");
+    if (!tmp_path) {
+        sentry__path_free(run_path);
+        sentry__path_free(lock_path);
+        sentry__path_free(session_path);
+        sentry__path_free(external_path);
+        sentry__path_free(cache_path);
+        return NULL;
+    }
+
     sentry_run_t *run = SENTRY_MAKE(sentry_run_t);
     if (!run) {
         sentry__path_free(run_path);
@@ -63,6 +74,7 @@ run_new(const sentry_path_t *database_path, sentry_path_t *run_path,
         sentry__path_free(lock_path);
         sentry__path_free(external_path);
         sentry__path_free(cache_path);
+        sentry__path_free(tmp_path);
         return NULL;
     }
 
@@ -74,6 +86,7 @@ run_new(const sentry_path_t *database_path, sentry_path_t *run_path,
     run->session_path = session_path;
     run->external_path = external_path;
     run->cache_path = cache_path;
+    run->tmp_path = tmp_path;
     run->lock = sentry__filelock_new(lock_path);
     if (!run->lock) {
         goto error;
@@ -84,6 +97,7 @@ run_new(const sentry_path_t *database_path, sentry_path_t *run_path,
         goto error;
     }
     sentry__path_create_dir_all(run->run_path);
+    sentry__path_create_dir_all(run->tmp_path);
     return run;
 
 error:
@@ -294,6 +308,7 @@ sentry__run_free(sentry_run_t *run)
     sentry__path_free(run->session_path);
     sentry__path_free(run->external_path);
     sentry__path_free(run->cache_path);
+    sentry__path_free(run->tmp_path);
     if (run->lock) {
         sentry__filelock_free(run->lock);
     }
@@ -302,7 +317,8 @@ sentry__run_free(sentry_run_t *run)
 }
 
 static bool
-write_envelope(const sentry_path_t *path, const sentry_envelope_t *envelope)
+write_envelope(const sentry_run_t *run, const sentry_path_t *path,
+    const sentry_envelope_t *envelope)
 {
     sentry_uuid_t event_id = sentry__envelope_get_event_id(envelope);
 
@@ -323,7 +339,8 @@ write_envelope(const sentry_path_t *path, const sentry_envelope_t *envelope)
         return false;
     }
 
-    int rv = sentry_envelope_write_to_path(envelope, output_path);
+    int rv
+        = sentry_envelope_write_to_path(envelope, output_path, run->tmp_path);
     sentry__path_free(output_path);
     if (rv) {
         SENTRY_WARN("writing envelope to file failed");
@@ -508,7 +525,7 @@ bool
 sentry__run_write_envelope(
     const sentry_run_t *run, const sentry_envelope_t *envelope)
 {
-    if (!write_envelope(run->run_path, envelope)) {
+    if (!write_envelope(run, run->run_path, envelope)) {
         return false;
     }
     sentry__atomic_store((long *)&run->retain, 1);
@@ -524,7 +541,7 @@ sentry__run_write_external(
         return false;
     }
 
-    return write_envelope(run->external_path, envelope);
+    return write_envelope(run, run->external_path, envelope);
 }
 
 bool
@@ -537,7 +554,9 @@ sentry__run_write_cache(
     }
 
     if (retry_count < 0) {
-        return sentry__envelope_write_to_cache(envelope, run->cache_path) == 0;
+        return sentry__envelope_write_to_cache(
+                   envelope, run->cache_path, run->tmp_path)
+            == 0;
     }
 
     sentry_uuid_t event_id = sentry__envelope_get_event_id(envelope);
@@ -554,7 +573,7 @@ sentry__run_write_cache(
         return false;
     }
 
-    int rv = sentry_envelope_write_to_path(envelope, path);
+    int rv = sentry_envelope_write_to_path(envelope, path, run->tmp_path);
     sentry__path_free(path);
     if (rv) {
         SENTRY_WARN("writing envelope to file failed");
@@ -780,8 +799,9 @@ sentry__process_old_runs(const sentry_options_t *options, uint64_t last_crash)
             continue;
         }
 
-        // prune 1h old external crash report files
-        if (sentry__path_filename_matches(run_dir, "external")) {
+        // prune 1h old external crash report and temp files
+        if (sentry__path_filename_matches(run_dir, "external")
+            || sentry__path_filename_matches(run_dir, "tmp")) {
             time_t now = time(NULL);
             sentry_pathiter_t *it = sentry__path_iter_directory(run_dir);
             const sentry_path_t *file;

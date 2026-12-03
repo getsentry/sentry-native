@@ -104,7 +104,7 @@ write_event_envelope(const sentry_path_t *dir, const sentry_uuid_t *event_id)
     sentry_path_t *path
         = filename ? sentry__path_join_str(dir, filename) : NULL;
     sentry_free(filename);
-    int rv = path ? sentry_envelope_write_to_path(envelope, path) : 1;
+    int rv = path ? sentry_envelope_write_to_path(envelope, path, NULL) : 1;
     sentry_envelope_free(envelope);
     if (rv != 0) {
         sentry__path_free(path);
@@ -221,7 +221,7 @@ SENTRY_TEST(cache_keep)
     sentry_path_t *old_envelope_path
         = sentry__path_join_str(old_run_path, envelope_filename);
     TEST_ASSERT(
-        sentry_envelope_write_to_path(envelope, old_envelope_path) == 0);
+        sentry_envelope_write_to_path(envelope, old_envelope_path, NULL) == 0);
     sentry_envelope_free(envelope);
 
     sentry_path_t *cached_envelope_path
@@ -442,7 +442,8 @@ SENTRY_TEST(callback_envelope_is_not_resent_without_backend)
     sentry__envelope_add_event(
         callback_envelope, sentry__value_new_event_with_id(&callback_id), NULL);
     TEST_ASSERT(
-        sentry_envelope_write_to_path(callback_envelope, callback_path) == 0);
+        sentry_envelope_write_to_path(callback_envelope, callback_path, NULL)
+        == 0);
     sentry_envelope_free(callback_envelope);
 
     sentry_uuid_t queued_id = sentry_uuid_new_v4();
@@ -1340,7 +1341,7 @@ SENTRY_TEST(cache_write_raw_with_minidump)
     // serialize to a temp file and reload as raw
     sentry_path_t *tmp_path = sentry__path_join_str(cache_path, "tmp.envelope");
     TEST_ASSERT(sentry__path_create_dir_all(cache_path) == 0);
-    TEST_ASSERT(sentry_envelope_write_to_path(envelope, tmp_path) == 0);
+    TEST_ASSERT(sentry_envelope_write_to_path(envelope, tmp_path, NULL) == 0);
     sentry_envelope_free(envelope);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(tmp_path);
@@ -1367,5 +1368,36 @@ SENTRY_TEST(cache_write_raw_with_minidump)
     sentry__path_free(dmp_path);
     sentry_free(dmp_filename);
     sentry__path_free(cache_path);
+    sentry_close();
+}
+
+SENTRY_TEST(prune_old_temp_files)
+{
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)
+    SKIP_TEST();
+#endif
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_init(options);
+
+    time_t now = time(NULL);
+    sentry_path_t *old_tmp = sentry__path_join_str(
+        options->run->tmp_path, "c993afb6-b4ac-48a6-b61b-2558e601d65d");
+    sentry_path_t *new_tmp = sentry__path_join_str(
+        options->run->tmp_path, "97e8cc2b-94f6-42ef-ae56-bc67015e7f22");
+    TEST_ASSERT(!!old_tmp);
+    TEST_ASSERT(!!new_tmp);
+
+    TEST_ASSERT(sentry__path_touch(old_tmp) == 0);
+    TEST_ASSERT(sentry__path_touch(new_tmp) == 0);
+    TEST_ASSERT(set_file_mtime(old_tmp, now - 2 * 60 * 60) == 0);
+
+    sentry__process_old_runs(options, 0);
+
+    TEST_CHECK(!sentry__path_is_file(old_tmp));
+    TEST_CHECK(sentry__path_is_file(new_tmp));
+
+    sentry__path_remove(new_tmp);
+    sentry__path_free(old_tmp);
+    sentry__path_free(new_tmp);
     sentry_close();
 }

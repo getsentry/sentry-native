@@ -897,7 +897,9 @@ process_completed_reports(
             SENTRY_WARNF("failed to convert \"%s\"", filename.c_str());
             continue;
         }
-        if (sentry__envelope_write_to_cache(envelope, cache_dir) != 0) {
+        if (sentry__envelope_write_to_cache(
+                envelope, cache_dir, options->run->tmp_path)
+            != 0) {
             SENTRY_WARNF("failed to cache \"%s\"", filename.c_str());
         } else if (state->db->DeleteReport(report.uuid)
             != crashpad::CrashReportDatabase::kNoError) {
