@@ -101,6 +101,14 @@
 
 - Android: Attach the stack traces of all threads to app-hang events through the NDK bindings via `NdkOptions.setAppHangAttachAllThreads()`. ([#2344](https://github.com/getsentry/sentry-native/pull/2344))
 
+**Fixes**:
+
+- Crashpad/macOS: `crashpad_handler` and the Crashpad client no longer link `ApplicationServices`, `CoreGraphics` and `CoreText`, which Apple considers unsafe in daemons. ([crashpad#182](https://github.com/getsentry/crashpad/pull/182), [mini_chromium#9](https://github.com/getsentry/mini_chromium/pull/9))
+
+**Thank you**:
+
+- [dorl-neo](https://github.com/dorl-neo)
+
 ## 0.17.7
 
 **Features**:
