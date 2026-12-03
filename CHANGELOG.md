@@ -17,6 +17,7 @@
 - Native/Linux: support sandboxed apps that restrict `/dev/shm` or `ptrace`, such as snaps and Flatpaks. ([#2347](https://github.com/getsentry/sentry-native/pull/2347))
 - Native/Windows: fix minidump failures on CPUs with AMX enabled. ([#2353](https://github.com/getsentry/sentry-native/pull/2353))
 - Native/Android: fix the OS and device contexts in out-of-process crashes. ([#2354](https://github.com/getsentry/sentry-native/pull/2354))
+- Native/Android: fix truncated stacktraces in out-of-process crashes. ([#2357](https://github.com/getsentry/sentry-native/pull/2357))
 - Windows: send TUS attachment uploads to the upload location's host instead of the DSN host. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
 - Chunk TUS attachment uploads without requiring all chunk size headers. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
 - Restart TUS attachment uploads with an expired upload location instead of dropping the attachment. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
