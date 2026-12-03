@@ -28,7 +28,7 @@ from .assertions import (
     assert_native_crash,
     wait_for_file,
 )
-from .conditions import has_native, is_android, is_qemu, is_wine
+from .conditions import has_native, is_android, is_qemu, is_wine, is_x86
 
 macos_only = pytest.mark.skipif(
     not (has_native and sys.platform == "darwin" and not is_android),
@@ -219,6 +219,7 @@ def _linux_userns_available():
 _PTRACE_SYSCALLS = {
     "x86_64": (0xC000003E, 101),
     "aarch64": (0xC00000B7, 117),
+    "i386": (0x40000003, 26),
 }
 
 
@@ -244,7 +245,8 @@ def _block_ptrace():
     with EPERM, as Flatpak does without --devel. The crash daemon inherits
     the filter.
     """
-    machine = os.uname().machine
+    # 32-bit builds make i386 syscalls on x86_64 hosts
+    machine = "i386" if is_x86 else os.uname().machine
     if machine not in _PTRACE_SYSCALLS:
         pytest.skip(f"no ptrace syscall number for {machine}")
     arch, nr = _PTRACE_SYSCALLS[machine]
