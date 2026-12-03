@@ -713,13 +713,11 @@ SENTRY_TEST(envelope_materialize)
     const char *path_str
         = SENTRY_TEST_PATH_PREFIX "sentry_test_envelope_materialize";
     sentry_path_t *path = sentry__path_from_str(path_str);
-    sentry_path_t *tmp_dir = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX ".");
 
     sentry_envelope_t *src = sentry__envelope_new(NULL);
     sentry__envelope_add_event(src, sentry_value_new_object(), NULL);
-    TEST_ASSERT(sentry_envelope_write_to_path(src, path, tmp_dir) == 0);
+    TEST_ASSERT(sentry_envelope_write_to_path(src, path, NULL) == 0);
     sentry_envelope_free(src);
-    sentry__path_free(tmp_dir);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);
     TEST_ASSERT(!!raw);
@@ -981,10 +979,8 @@ SENTRY_TEST(attachment_ref_copy)
         cache_dir, "c993afb6-b4ac-48a6-b61b-2558e601d65d.envelope");
     sentry__path_remove(cached_envelope);
 
-    sentry_path_t *tmp_dir = sentry__path_join_str(db_path, "tmp");
     TEST_CHECK_INT_EQUAL(
-        sentry__envelope_write_to_cache(envelope, cache_dir, tmp_dir), 0);
-    sentry__path_free(tmp_dir);
+        sentry__envelope_write_to_cache(envelope, cache_dir, NULL), 0);
     size_t cached_len = 0;
     char *cached_payload = sentry__path_read_to_buffer(cached, &cached_len);
     TEST_ASSERT(!!cached_payload);
@@ -1290,8 +1286,7 @@ SENTRY_TEST(envelope_can_add_client_report)
     const char *path_str = SENTRY_TEST_PATH_PREFIX "sentry_test_raw";
     sentry_path_t *path = sentry__path_from_str(path_str);
     TEST_CHECK_INT_EQUAL(
-        sentry_envelope_write_to_path(envelope, path, options->run->tmp_path),
-        0);
+        sentry_envelope_write_to_path(envelope, path, NULL), 0);
     sentry_envelope_free(envelope);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(path);

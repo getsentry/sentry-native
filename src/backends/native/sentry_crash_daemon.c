@@ -4617,11 +4617,11 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
 
     // Keep the attachment-refs in the crash envelope for the next launch.
     // Adding them materializes the envelope.
-    if (options->run && !sentry__envelope_is_raw(envelope)
+    if (!sentry__envelope_is_raw(envelope)
         && sentry__envelope_has_content_type(
             envelope, SENTRY_ATTACHMENT_REF_MIME)
         && sentry_envelope_write_to_path(
-               envelope, env_path, options->run->tmp_path)
+               envelope, env_path, options->run ? options->run->tmp_path : NULL)
             != 0) {
         SENTRY_WARN("Failed to write envelope with attachment-refs");
     }

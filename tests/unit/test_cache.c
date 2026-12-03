@@ -104,7 +104,7 @@ write_event_envelope(const sentry_path_t *dir, const sentry_uuid_t *event_id)
     sentry_path_t *path
         = filename ? sentry__path_join_str(dir, filename) : NULL;
     sentry_free(filename);
-    int rv = path ? sentry_envelope_write_to_path(envelope, path, dir) : 1;
+    int rv = path ? sentry_envelope_write_to_path(envelope, path, NULL) : 1;
     sentry_envelope_free(envelope);
     if (rv != 0) {
         sentry__path_free(path);
@@ -220,9 +220,8 @@ SENTRY_TEST(cache_keep)
     TEST_ASSERT(!!envelope_filename);
     sentry_path_t *old_envelope_path
         = sentry__path_join_str(old_run_path, envelope_filename);
-    TEST_ASSERT(sentry_envelope_write_to_path(
-                    envelope, old_envelope_path, options->run->tmp_path)
-        == 0);
+    TEST_ASSERT(
+        sentry_envelope_write_to_path(envelope, old_envelope_path, NULL) == 0);
     sentry_envelope_free(envelope);
 
     sentry_path_t *cached_envelope_path
@@ -442,8 +441,8 @@ SENTRY_TEST(callback_envelope_is_not_resent_without_backend)
     sentry_uuid_t callback_id = sentry_uuid_new_v4();
     sentry__envelope_add_event(
         callback_envelope, sentry__value_new_event_with_id(&callback_id), NULL);
-    TEST_ASSERT(sentry_envelope_write_to_path(
-                    callback_envelope, callback_path, old_run->tmp_path)
+    TEST_ASSERT(
+        sentry_envelope_write_to_path(callback_envelope, callback_path, NULL)
         == 0);
     sentry_envelope_free(callback_envelope);
 
@@ -1342,9 +1341,7 @@ SENTRY_TEST(cache_write_raw_with_minidump)
     // serialize to a temp file and reload as raw
     sentry_path_t *tmp_path = sentry__path_join_str(cache_path, "tmp.envelope");
     TEST_ASSERT(sentry__path_create_dir_all(cache_path) == 0);
-    TEST_ASSERT(sentry_envelope_write_to_path(
-                    envelope, tmp_path, options->run->tmp_path)
-        == 0);
+    TEST_ASSERT(sentry_envelope_write_to_path(envelope, tmp_path, NULL) == 0);
     sentry_envelope_free(envelope);
 
     sentry_envelope_t *raw = sentry__envelope_from_path(tmp_path);

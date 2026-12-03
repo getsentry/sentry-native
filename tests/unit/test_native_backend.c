@@ -199,9 +199,8 @@ SENTRY_TEST(corrupt_crash_envelope_does_not_block_old_run)
     sentry__envelope_add_event(envelope,
         sentry_value_new_message_event(SENTRY_LEVEL_ERROR, NULL, "queued"),
         NULL);
-    TEST_ASSERT(sentry_envelope_write_to_path(
-                    envelope, queued_envelope, old_run->tmp_path)
-        == 0);
+    TEST_ASSERT(
+        sentry_envelope_write_to_path(envelope, queued_envelope, NULL) == 0);
     sentry_envelope_free(envelope);
 
     size_t sent_envelopes = 0;
@@ -279,8 +278,8 @@ SENTRY_TEST(recover_interrupted_crash)
                     SENTRY_LEVEL_FATAL, NULL, "crash"),
                 NULL);
             event_id = sentry__envelope_get_event_id(envelope);
-            TEST_ASSERT(sentry_envelope_write_to_path(
-                            envelope, envelope_path, old_run->tmp_path)
+            TEST_ASSERT(
+                sentry_envelope_write_to_path(envelope, envelope_path, NULL)
                 == 0);
             sentry_envelope_free(envelope);
             sentry__path_free(envelope_path);
