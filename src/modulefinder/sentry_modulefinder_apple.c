@@ -93,6 +93,20 @@ add_image(const struct mach_header *mh, intptr_t UNUSED(vmaddr_slide))
 
     sentry__mutex_lock(&g_mutex);
 
+    // Skip images already in the list, which the callbacks and
+    // `sentry_get_modules_list()` can both add concurrently.
+    char ref_addr[32];
+    sentry__addr_to_string(
+        ref_addr, sizeof(ref_addr), (uint64_t)info.dli_fbase);
+    for (size_t i = 0; i < sentry_value_get_length(g_modules); i++) {
+        const char *addr = sentry_value_as_string(sentry_value_get_by_key(
+            sentry_value_get_by_index(g_modules, i), "image_addr"));
+        if (addr && sentry__string_eq(addr, ref_addr)) {
+            sentry_value_decref(module);
+            goto done;
+        }
+    }
+
     sentry_value_t modules = g_modules;
     sentry_value_t new_modules = sentry__value_clone(modules);
     sentry_value_append(new_modules, module);
@@ -100,6 +114,7 @@ add_image(const struct mach_header *mh, intptr_t UNUSED(vmaddr_slide))
     sentry_value_decref(g_modules);
     g_modules = new_modules;
 
+done:
     sentry__mutex_unlock(&g_mutex);
 }
 
