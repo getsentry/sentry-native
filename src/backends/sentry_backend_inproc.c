@@ -406,6 +406,23 @@ invoke_signal_handler(int signum, siginfo_t *info, void *user_context)
     }
 }
 
+static void
+set_signal_handler(int signum)
+{
+    struct sigaction sa = g_sigaction;
+#    if defined(SENTRY_PLATFORM_LINUX)
+    // With CHAIN_AT_START, runtimes such as CoreCLR dispatch managed
+    // exceptions on the current stack. SIGSEGV keeps the alternate stack to
+    // handle stack overflows, and SIGABRT is captured first.
+    if (g_backend_config.handler_strategy
+            == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START
+        && signum != SIGSEGV && signum != SIGABRT) {
+        sa.sa_flags &= ~SA_ONSTACK;
+    }
+#    endif
+    sigaction(signum, &sa, NULL);
+}
+
 static int
 install_signal_handlers(void)
 {
@@ -432,7 +449,7 @@ install_signal_handlers(void)
     // and leave the process in an undefined state.
     g_sigaction.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
     for (size_t i = 0; i < SIGNAL_COUNT; ++i) {
-        sigaction(SIGNAL_DEFINITIONS[i].signum, &g_sigaction, NULL);
+        set_signal_handler(SIGNAL_DEFINITIONS[i].signum);
     }
     return 0;
 }
@@ -1261,7 +1278,7 @@ process_ucontext(const sentry_ucontext_t *uctx)
 
 #    ifdef SENTRY_PLATFORM_ANDROID
         // restore our handler after resend_signal() set SIG_DFL
-        sigaction(uctx->signum, &g_sigaction, NULL);
+        set_signal_handler(uctx->signum);
 
         // consume pending signal
         struct timespec timeout = { 0, 0 };
