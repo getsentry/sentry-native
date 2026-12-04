@@ -1232,6 +1232,10 @@ get_memory_info(memory_info_t *info, uint32_t pid)
     read_proc_file("/proc/meminfo", buf, sizeof(buf));
     info->memory_size = parse_proc_kib(buf, "MemTotal:");
     info->free_memory = parse_proc_kib(buf, "MemAvailable:");
+    if (!info->free_memory) {
+        // MemAvailable requires Linux 3.14
+        info->free_memory = parse_proc_kib(buf, "MemFree:");
+    }
 
     // statm is cheaper to read than status
     char path[32] = "/proc/self/statm";
