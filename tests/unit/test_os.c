@@ -492,8 +492,8 @@ SENTRY_TEST(sigaltstack)
 }
 
 #if defined(SENTRY_PLATFORM_LINUX)
-extern uint64_t parse_proc_kib(const char *text, const char *key);
-extern uint64_t parse_statm_resident(const char *statm);
+extern bool parse_proc_kib(const char *text, const char *key, uint64_t *value);
+extern bool parse_statm_resident(const char *statm, uint64_t *resident);
 #endif
 
 SENTRY_TEST(memory_proc_parsing)
@@ -505,19 +505,22 @@ SENTRY_TEST(memory_proc_parsing)
                           "MemFree:         1234567 kB\n"
                           "MemAvailable:   20123456 kB\n"
                           "Buffers:          123456 kB\n";
-    TEST_CHECK_UINT64_EQUAL(
-        parse_proc_kib(meminfo, "MemTotal:"), 32562356ULL * 1024);
-    TEST_CHECK_UINT64_EQUAL(
-        parse_proc_kib(meminfo, "MemAvailable:"), 20123456ULL * 1024);
-    TEST_CHECK_UINT64_EQUAL(
-        parse_proc_kib("MemTotal: 1024 kB\nMemFree: 512 kB\n", "MemAvailable:"),
-        0);
-    TEST_CHECK_UINT64_EQUAL(parse_proc_kib("", "MemTotal:"), 0);
+    uint64_t value = 0;
+    TEST_CHECK(parse_proc_kib(meminfo, "MemTotal:", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 32562356ULL * 1024);
+    TEST_CHECK(parse_proc_kib(meminfo, "MemAvailable:", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 20123456ULL * 1024);
+    TEST_CHECK(parse_proc_kib("MemAvailable: 0 kB\n", "MemAvailable:", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 0);
+    TEST_CHECK(!parse_proc_kib(
+        "MemTotal: 1024 kB\nMemFree: 512 kB\n", "MemAvailable:", &value));
+    TEST_CHECK(!parse_proc_kib("", "MemTotal:", &value));
 
-    TEST_CHECK_UINT64_EQUAL(
-        parse_statm_resident("1234567 1834 1024 52 0 4321 0\n"), 1834);
-    TEST_CHECK_UINT64_EQUAL(parse_statm_resident("0 0 0 0 0 0 0\n"), 0);
-    TEST_CHECK_UINT64_EQUAL(parse_statm_resident(""), 0);
+    TEST_CHECK(parse_statm_resident("1234567 1834 1024 52 0 4321 0\n", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 1834);
+    TEST_CHECK(parse_statm_resident("0 0 0 0 0 0 0\n", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 0);
+    TEST_CHECK(!parse_statm_resident("", &value));
 #endif
 }
 
