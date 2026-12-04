@@ -177,6 +177,14 @@ def pytest_configure_node(node):
     node.workerinput["loadgroup"] = node.config.option.dist == "loadgroup"
 
 
+# `-n auto` runs a worker per CPU like `nproc`, not per physical core
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers(config):
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config):
     config.option.flaky_success_report = False
