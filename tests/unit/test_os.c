@@ -490,3 +490,109 @@ SENTRY_TEST(sigaltstack)
     }
 #endif
 }
+
+#if defined(SENTRY_PLATFORM_LINUX)
+extern bool parse_proc_kib(const char *text, const char *key, uint64_t *value);
+extern bool parse_statm_resident(const char *statm, uint64_t *resident);
+#endif
+
+SENTRY_TEST(memory_proc_parsing)
+{
+#if !defined(SENTRY_PLATFORM_LINUX)
+    SKIP_TEST();
+#else
+    const char *meminfo = "MemTotal:       32562356 kB\n"
+                          "MemFree:         1234567 kB\n"
+                          "MemAvailable:   20123456 kB\n"
+                          "Buffers:          123456 kB\n";
+    uint64_t value = 0;
+    TEST_CHECK(parse_proc_kib(meminfo, "MemTotal:", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 32562356ULL * 1024);
+    TEST_CHECK(parse_proc_kib(meminfo, "MemAvailable:", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 20123456ULL * 1024);
+    TEST_CHECK(parse_proc_kib("MemAvailable: 0 kB\n", "MemAvailable:", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 0);
+    TEST_CHECK(!parse_proc_kib(
+        "MemTotal: 1024 kB\nMemFree: 512 kB\n", "MemAvailable:", &value));
+    TEST_CHECK(!parse_proc_kib("", "MemTotal:", &value));
+
+    TEST_CHECK(parse_statm_resident("1234567 1834 1024 52 0 4321 0\n", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 1834);
+    TEST_CHECK(parse_statm_resident("0 0 0 0 0 0 0\n", &value));
+    TEST_CHECK_UINT64_EQUAL(value, 0);
+    TEST_CHECK(!parse_statm_resident("", &value));
+#endif
+}
+
+#if !defined(SENTRY_PLATFORM_ANDROID)                                          \
+    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_MACOS)       \
+        || defined(SENTRY_PLATFORM_WINDOWS))
+#    define HAS_MEMORY_CONTEXT
+
+static void
+check_memory_context(sentry_envelope_t *envelope, void *data)
+{
+    uint64_t *called = data;
+    *called += 1;
+
+    sentry_value_t event = sentry_envelope_get_event(envelope);
+    bool is_transaction = sentry_value_is_null(event);
+    if (is_transaction) {
+        event = sentry_envelope_get_transaction(envelope);
+    }
+    sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
+    sentry_value_t device = sentry_value_get_by_key(contexts, "device");
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(device, "model")), "x");
+
+    uint64_t memory_size = sentry_value_as_uint64(
+        sentry_value_get_by_key(device, "memory_size"));
+    uint64_t free_memory = sentry_value_as_uint64(
+        sentry_value_get_by_key(device, "free_memory"));
+    uint64_t app_memory = sentry_value_as_uint64(sentry_value_get_by_key(
+        sentry_value_get_by_key(contexts, "app"), "app_memory"));
+    if (is_transaction) {
+        TEST_CHECK_UINT64_EQUAL(memory_size, 0);
+        TEST_CHECK_UINT64_EQUAL(free_memory, 1);
+        TEST_CHECK_UINT64_EQUAL(app_memory, 0);
+    } else {
+        TEST_CHECK(free_memory > 1);
+        TEST_CHECK(memory_size >= free_memory);
+        TEST_CHECK(app_memory > 0);
+    }
+
+    sentry_envelope_free(envelope);
+}
+#endif
+
+SENTRY_TEST(memory_context)
+{
+#ifndef HAS_MEMORY_CONTEXT
+    SKIP_TEST();
+#else
+    uint64_t called = 0;
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_transport_t *transport = sentry_transport_new(check_memory_context);
+    sentry_transport_set_state(transport, &called);
+    sentry_options_set_transport(options, transport);
+    sentry_options_set_traces_sample_rate(options, 1.0);
+    sentry_init(options);
+
+    sentry_value_t device = sentry_value_new_object();
+    sentry_value_set_by_key(device, "model", sentry_value_new_string("x"));
+    sentry_value_set_by_key(device, "free_memory", sentry_value_new_uint64(1));
+    sentry_set_context("device", device);
+
+    sentry_capture_event(sentry_value_new_event());
+
+    sentry_transaction_context_t *tx_ctx
+        = sentry_transaction_context_new("tx", "op");
+    sentry_transaction_t *tx
+        = sentry_transaction_start(tx_ctx, sentry_value_new_null());
+    sentry_transaction_finish(tx);
+
+    sentry_close();
+    TEST_CHECK_INT_EQUAL(called, 2);
+#endif
+}

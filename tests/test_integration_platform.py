@@ -50,11 +50,14 @@ def test_platform_integration(cmake, httpserver):
     ]
 
     # platform integration
-    assert event["contexts"]["device"] == {
-        "name": "Test",
-        "model": "test-model",
-        "arch": "test-arch",
-    }
+    assert (
+        event["contexts"]["device"].items()
+        >= {
+            "name": "Test",
+            "model": "test-model",
+            "arch": "test-arch",
+        }.items()
+    )
     assert event["sdk"]["name"] == "sentry.native.test"
     assert event["sdk"]["integrations"].count("test") == 1
 
