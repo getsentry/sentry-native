@@ -31,7 +31,6 @@ typedef struct segment_command_64 mach_segment_command_type;
 #endif
 
 static bool g_initialized = false;
-static volatile long g_registered = 0;
 static sentry_mutex_t g_mutex = SENTRY__MUTEX_INIT;
 static sentry_value_t g_modules = { 0 };
 
@@ -93,20 +92,6 @@ add_image(const struct mach_header *mh, intptr_t UNUSED(vmaddr_slide))
 
     sentry__mutex_lock(&g_mutex);
 
-    // Skip images already in the list, which the callbacks and
-    // `sentry_get_modules_list()` can both add concurrently.
-    char ref_addr[32];
-    sentry__addr_to_string(
-        ref_addr, sizeof(ref_addr), (uint64_t)info.dli_fbase);
-    for (size_t i = 0; i < sentry_value_get_length(g_modules); i++) {
-        const char *addr = sentry_value_as_string(sentry_value_get_by_key(
-            sentry_value_get_by_index(g_modules, i), "image_addr"));
-        if (addr && sentry__string_eq(addr, ref_addr)) {
-            sentry_value_decref(module);
-            goto done;
-        }
-    }
-
     sentry_value_t modules = g_modules;
     sentry_value_t new_modules = sentry__value_clone(modules);
     sentry_value_append(new_modules, module);
@@ -114,7 +99,6 @@ add_image(const struct mach_header *mh, intptr_t UNUSED(vmaddr_slide))
     sentry_value_decref(g_modules);
     g_modules = new_modules;
 
-done:
     sentry__mutex_unlock(&g_mutex);
 }
 
@@ -171,25 +155,13 @@ sentry_get_modules_list(void)
 
         sentry__mutex_unlock(&g_mutex);
 
-        if (!sentry__atomic_store(&g_registered, 1)) {
-            // TODO: maybe use `_dyld_image_count` and `_dyld_get_image_header`?
-            // Those functions are documented to not be thread-safe, though
-            // using the `register_X` functions are also unsafe because they
-            // lack a corresponding `unregister` function, and will thus crash
-            // when sentry itself is unloaded.
-            _dyld_register_func_for_add_image(add_image);
-            _dyld_register_func_for_remove_image(remove_image);
-        } else {
-            // Add the loaded images to the new list. The callbacks from the
-            // first call stay registered and add the images loaded later.
-            uint32_t count = _dyld_image_count();
-            for (uint32_t i = 0; i < count; i++) {
-                const struct mach_header *mh = _dyld_get_image_header(i);
-                if (mh) {
-                    add_image(mh, _dyld_get_image_vmaddr_slide(i));
-                }
-            }
-        }
+        // TODO: maybe use `_dyld_image_count` and `_dyld_get_image_header`?
+        // Those functions are documented to not be thread-safe, though
+        // using the `register_X` functions are also unsafe because they
+        // lack a corresponding `unregister` function, and will thus crash
+        // when sentry itself is unloaded.
+        _dyld_register_func_for_add_image(add_image);
+        _dyld_register_func_for_remove_image(remove_image);
 
         sentry__mutex_lock(&g_mutex);
     }
@@ -203,9 +175,8 @@ sentry_get_modules_list(void)
 void
 sentry_clear_modulecache(void)
 {
-    sentry__mutex_lock(&g_mutex);
-    sentry_value_decref(g_modules);
-    g_modules = sentry_value_new_null();
-    g_initialized = false;
-    sentry__mutex_unlock(&g_mutex);
+    // Keep the list. The dyld callbacks registered by
+    // `sentry_get_modules_list()` add and remove images as they are loaded
+    // and unloaded, so the list never goes out of date. dyld cannot
+    // unregister the callbacks.
 }
