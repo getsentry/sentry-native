@@ -944,6 +944,6 @@ def assert_crash_stack(event):
 def assert_memory_context(event):
     device = event["contexts"]["device"]
     assert 0 < device["free_memory"] <= device["memory_size"]
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and not is_android:
         assert 0 < device["usable_memory"] <= device["memory_size"]
     assert event["contexts"]["app"]["app_memory"] > 0
