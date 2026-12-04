@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - v1
     paths-ignore:
       - "*.md"
   pull_request:
@@ -15,7 +16,23 @@ permissions:
   contents: write
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.skip-ci.outputs.skip }}
+    steps:
+      - id: skip-ci
+        uses: getsentry/github-workflows/skip-ci@81aaeda66dce00e85113047badc5581f5a8f5540 # 3.6.0
+        with:
+          paths: |
+            **/*.md
+
   benchmark:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +51,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+
+      - name: Annotate build errors
+        run: echo "::add-matcher::.github/problem-matchers.json"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -59,5 +79,5 @@ jobs:
           tool: customSmallerIsBetter
           output-file-path: benchmark.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          benchmark-data-dir-path: ./
+          benchmark-data-dir-path: ${{ github.ref_name == 'v1' && 'v1/' || './' }}
           auto-push: true

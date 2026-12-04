@@ -122,7 +122,7 @@ struct sentry_options_s {
     int crash_reporting_mode; // 0=minidump, 1=native, 2=native_with_minidump
                               // (see sentry_crash_reporting_mode_t)
     int crash_upload_mode; // 0=sync, 1=async (see sentry_crash_upload_mode_t)
-    int thread_stackwalk_mode; // 0=crashed_only, 1=all (see
+    int thread_stackwalk_mode; // 1=single, 2=all (see
                                // sentry_thread_stackwalk_mode_t)
 
 #ifdef SENTRY_PLATFORM_NX
@@ -159,5 +159,10 @@ bool sentry__options_add_integration(
  */
 bool sentry__options_has_integration(
     const sentry_options_t *opts, const char *name);
+
+/**
+ * Returns whether the `shutdown_timeout` option has been set.
+ */
+bool sentry__options_has_shutdown_timeout(const sentry_options_t *opts);
 
 #endif
