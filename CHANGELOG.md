@@ -26,7 +26,7 @@
 - Native: fix PAC-signed return addresses in out-of-process crashes on arm64 Linux and Android. ([#2360](https://github.com/getsentry/sentry-native/pull/2360))
 - Native/Windows: fix the crash context of fast-fails captured via WER when another thread crashes concurrently. ([#2363](https://github.com/getsentry/sentry-native/pull/2363))
 - Native/Linux: fix a crash when listing modules during a concurrent `sentry_close()` without `process_vm_readv`, such as in Docker or QEMU. ([#2367](https://github.com/getsentry/sentry-native/pull/2367))
-- Fix `DivideByZeroException` handling in .NET apps with `CHAIN_AT_START`. ([#2369](https://github.com/getsentry/sentry-native/pull/2369))
+- Fix `DivideByZeroException` handling and stack overflow capture in .NET apps with `CHAIN_AT_START`. ([#2369](https://github.com/getsentry/sentry-native/pull/2369), [#2370](https://github.com/getsentry/sentry-native/pull/2370))
 
 ## 1.0.0-beta.2
 

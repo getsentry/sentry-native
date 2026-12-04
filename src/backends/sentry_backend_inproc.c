@@ -1221,10 +1221,22 @@ dispatch_ucontext(const sentry_ucontext_t *uctx,
 static void
 process_ucontext(const sentry_ucontext_t *uctx)
 {
+#ifdef SENTRY_PLATFORM_UNIX
+    bool chain_at_start = g_backend_config.handler_strategy
+        == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START;
+#endif
 #ifdef SENTRY_PLATFORM_LINUX
-    if (g_backend_config.handler_strategy
-            == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START
-        && uctx->signum != SIGABRT) {
+    if (chain_at_start && uctx->signum == SIGSEGV) {
+        uintptr_t addr = (uintptr_t)uctx->siginfo->si_addr;
+        uintptr_t sp = sentry__ucontext_get_sp(uctx->user_context);
+        uintptr_t page = (uintptr_t)getpagesize();
+        if (addr >= sp - page && addr < sp + page) {
+            // Capture stack overflows first, because the previous handler may
+            // never return from them.
+            chain_at_start = false;
+        }
+    }
+    if (chain_at_start && uctx->signum != SIGABRT) {
         // SIGABRT is excluded: CLR/Mono never uses it for managed exception
         // translation. Chaining SIGABRT to a SIG_DFL previous handler calls
         // raise(SIGABRT), and with SA_NODEFER our handler re-enters
@@ -1389,8 +1401,7 @@ cleanup:
 
     sentry__exit_crash_handler();
     sentry__leave_signal_handler();
-    if (g_backend_config.handler_strategy
-        != SENTRY_HANDLER_STRATEGY_CHAIN_AT_START) {
+    if (!chain_at_start) {
         invoke_signal_handler(
             uctx->signum, uctx->siginfo, (void *)uctx->user_context);
     }
