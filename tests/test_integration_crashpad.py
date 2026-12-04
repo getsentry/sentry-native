@@ -23,7 +23,7 @@ from . import (
     lib_name,
     REPLAY_ID,
 )
-from .conditions import has_crashpad, has_files, has_oom, has_system_proxy
+from .conditions import has_crashpad, has_files, has_oom, has_system_proxy, is_qemu_user
 from .proxy import (
     setup_proxy_env_vars,
     cleanup_proxy_env_vars,
@@ -47,8 +47,9 @@ from .assertions import (
     wait_for_file,
 )
 
+# ptrace is unavailable under user-mode emulation
 pytestmark = pytest.mark.skipif(
-    not has_crashpad,
+    not has_crashpad or is_qemu_user,
     reason="Tests need a crashpad backend and a valid environment for it",
 )
 
