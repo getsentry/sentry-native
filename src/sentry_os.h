@@ -89,6 +89,7 @@ ssize_t sentry__process_vm_readv(pid_t pid, const struct iovec *local_iov,
 
 sentry_value_t sentry__get_os_context(void);
 sentry_value_t sentry__get_device_context(void);
+sentry_value_t sentry__get_memory_context(uint32_t pid);
 
 sentry_value_t sentry__build_registers(const sentry_ucontext_t *uctx);
 
