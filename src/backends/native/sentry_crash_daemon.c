@@ -4443,9 +4443,13 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
 #endif
     sentry_value_t contexts
         = sentry__get_memory_context((uint32_t)ctx->crashed_pid);
-    sentry__value_merge_objects(
-        contexts, sentry_value_get_by_key(base, "contexts"));
-    sentry_value_set_by_key(base, "contexts", contexts);
+    if (sentry__value_merge_objects(
+            contexts, sentry_value_get_by_key(base, "contexts"))
+        == 0) {
+        sentry_value_set_by_key(base, "contexts", contexts);
+    } else {
+        sentry_value_decref(contexts);
+    }
 
     // Apply the app's current upload gate (user consent, offline mode) before
     // submitting anything below, including the dumped run envelopes.
