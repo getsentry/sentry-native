@@ -825,9 +825,13 @@ sentry__capture_event(
             // the Android SDK adds its device context only if none exists
 #ifndef SENTRY_PLATFORM_ANDROID
             sentry_value_t contexts = sentry__get_memory_context(0);
-            sentry__value_merge_objects(
-                contexts, sentry_value_get_by_key(event, "contexts"));
-            sentry_value_set_by_key(event, "contexts", contexts);
+            if (sentry__value_merge_objects(
+                    contexts, sentry_value_get_by_key(event, "contexts"))
+                == 0) {
+                sentry_value_set_by_key(event, "contexts", contexts);
+            } else {
+                sentry_value_decref(contexts);
+            }
 #endif
             event = sentry__prepare_event(options, event, local_scope);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
