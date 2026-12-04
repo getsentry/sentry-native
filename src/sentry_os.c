@@ -1120,48 +1120,72 @@ sentry__get_os_context(void)
 
 // sentry__get_memory_context() is defined in a downstream SDK.
 
-#else
+#elif defined(SENTRY_PLATFORM_WINDOWS) || defined(SENTRY_PLATFORM_MACOS)       \
+    || defined(SENTRY_PLATFORM_LINUX)
 
-typedef struct {
-    uint64_t memory_size;
-    uint64_t free_memory;
-    uint64_t usable_memory;
-    uint64_t app_memory;
-} memory_info_t;
+static void
+set_context_value(
+    sentry_value_t contexts, const char *name, const char *key, uint64_t value)
+{
+    sentry_value_t context = sentry_value_get_by_key(contexts, name);
+    if (sentry_value_is_null(context)) {
+        context = sentry_value_new_object();
+        if (sentry_value_set_by_key(contexts, name, context) != 0) {
+            return;
+        }
+    }
+    sentry_value_set_by_key(context, key, sentry_value_new_uint64(value));
+}
 
 #    if defined(SENTRY_PLATFORM_WINDOWS)
 
-static void
-get_memory_info(memory_info_t *info, uint32_t pid)
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
 {
-    MEMORYSTATUSEX status;
-    status.dwLength = sizeof(status);
-    if (GlobalMemoryStatusEx(&status)) {
-        info->memory_size = status.ullTotalPhys;
-        info->free_memory = status.ullAvailPhys;
-    }
+    sentry_value_t contexts = sentry_value_new_object();
 
     HANDLE process = pid
         ? OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid)
         : GetCurrentProcess();
     PROCESS_MEMORY_COUNTERS counters;
     if (process && GetProcessMemoryInfo(process, &counters, sizeof(counters))) {
-        info->app_memory = counters.WorkingSetSize;
+        set_context_value(
+            contexts, "app", "app_memory", counters.WorkingSetSize);
     }
     if (pid && process) {
         CloseHandle(process);
     }
+
+    MEMORYSTATUSEX status;
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        set_context_value(
+            contexts, "device", "memory_size", status.ullTotalPhys);
+        set_context_value(
+            contexts, "device", "free_memory", status.ullAvailPhys);
+    }
+    return contexts;
 }
 
 #    elif defined(SENTRY_PLATFORM_MACOS)
 
-static void
-get_memory_info(memory_info_t *info, uint32_t pid)
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
 {
+    sentry_value_t contexts = sentry_value_new_object();
+
+    struct rusage_info_v0 rusage;
+    if (proc_pid_rusage(
+            pid ? (int)pid : getpid(), RUSAGE_INFO_V0, (rusage_info_t *)&rusage)
+        == 0) {
+        set_context_value(
+            contexts, "app", "app_memory", rusage.ri_phys_footprint);
+    }
+
     uint64_t memory_size = 0;
     size_t len = sizeof(memory_size);
     if (sysctlbyname("hw.memsize", &memory_size, &len, NULL, 0) == 0) {
-        info->memory_size = memory_size;
+        set_context_value(contexts, "device", "memory_size", memory_size);
     }
 
     mach_port_t host = mach_host_self();
@@ -1178,21 +1202,17 @@ get_memory_info(memory_info_t *info, uint32_t pid)
         uint64_t used = ((uint64_t)vm.internal_page_count - vm.purgeable_count
                             + vm.wire_count + vm.compressor_page_count)
             * page_size;
-        if (info->memory_size > used) {
-            info->free_memory = info->memory_size - used;
+        if (memory_size) {
+            set_context_value(contexts, "device", "free_memory",
+                memory_size > used ? memory_size - used : 0);
         }
-        info->usable_memory = ((uint64_t)vm.active_count + vm.inactive_count
-                                  + vm.wire_count + vm.free_count)
+        uint64_t usable = ((uint64_t)vm.active_count + vm.inactive_count
+                              + vm.wire_count + vm.free_count)
             * page_size;
+        set_context_value(contexts, "device", "usable_memory", usable);
     }
     mach_port_deallocate(mach_task_self(), host);
-
-    struct rusage_info_v0 rusage;
-    if (proc_pid_rusage(
-            pid ? (int)pid : getpid(), RUSAGE_INFO_V0, (rusage_info_t *)&rusage)
-        == 0) {
-        info->app_memory = rusage.ri_phys_footprint;
-    }
+    return contexts;
 }
 
 #    elif defined(SENTRY_PLATFORM_LINUX)
@@ -1200,22 +1220,28 @@ get_memory_info(memory_info_t *info, uint32_t pid)
 #        ifndef SENTRY_UNITTEST
 static
 #        endif
-    uint64_t
-    parse_proc_kib(const char *text, const char *key)
+    bool
+    parse_proc_kib(const char *text, const char *key, uint64_t *value)
 {
-    const char *value = strstr(text, key);
-    return value ? strtoull(value + strlen(key), NULL, 10) * 1024 : 0;
+    const char *found = strstr(text, key);
+    if (!found) {
+        return false;
+    }
+    *value = strtoull(found + strlen(key), NULL, 10) * 1024;
+    return true;
 }
 
 #        ifndef SENTRY_UNITTEST
 static
 #        endif
-    uint64_t
-    parse_statm_resident(const char *statm)
+    bool
+    parse_statm_resident(const char *statm, uint64_t *resident)
 {
-    char *resident;
-    strtoull(statm, &resident, 10);
-    return strtoull(resident, NULL, 10);
+    char *start;
+    strtoull(statm, &start, 10);
+    char *end;
+    *resident = strtoull(start, &end, 10);
+    return end != start;
 }
 
 // open/read without stdio, because inproc may call this in a signal handler
@@ -1234,17 +1260,12 @@ read_proc_file(const char *path, char *buf, size_t size)
     }
 }
 
-static void
-get_memory_info(memory_info_t *info, uint32_t pid)
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
 {
+    sentry_value_t contexts = sentry_value_new_object();
     char buf[4096];
-    read_proc_file("/proc/meminfo", buf, sizeof(buf));
-    info->memory_size = parse_proc_kib(buf, "MemTotal:");
-    info->free_memory = parse_proc_kib(buf, "MemAvailable:");
-    if (!info->free_memory) {
-        // MemAvailable requires Linux 3.14
-        info->free_memory = parse_proc_kib(buf, "MemFree:");
-    }
+    uint64_t value;
 
     // statm is cheaper to read than status
     char path[32] = "/proc/self/statm";
@@ -1252,48 +1273,32 @@ get_memory_info(memory_info_t *info, uint32_t pid)
         snprintf(path, sizeof(path), "/proc/%u/statm", pid);
     }
     read_proc_file(path, buf, sizeof(buf));
-    info->app_memory = parse_statm_resident(buf) * (uint64_t)getpagesize();
-}
+    if (parse_statm_resident(buf, &value)) {
+        set_context_value(
+            contexts, "app", "app_memory", value * (uint64_t)getpagesize());
+    }
 
-#    else
-
-static void
-get_memory_info(memory_info_t *info, uint32_t pid)
-{
-    (void)info;
-    (void)pid;
+    read_proc_file("/proc/meminfo", buf, sizeof(buf));
+    if (parse_proc_kib(buf, "MemTotal:", &value)) {
+        set_context_value(contexts, "device", "memory_size", value);
+    }
+    // MemAvailable requires Linux 3.14
+    if (parse_proc_kib(buf, "MemAvailable:", &value)
+        || parse_proc_kib(buf, "MemFree:", &value)) {
+        set_context_value(contexts, "device", "free_memory", value);
+    }
+    return contexts;
 }
 
 #    endif
 
-static void
-set_memory_value(
-    sentry_value_t contexts, const char *name, const char *key, uint64_t value)
-{
-    if (!value) {
-        return;
-    }
-    sentry_value_t context = sentry_value_get_by_key(contexts, name);
-    if (sentry_value_is_null(context)) {
-        context = sentry_value_new_object();
-        if (sentry_value_set_by_key(contexts, name, context) != 0) {
-            return;
-        }
-    }
-    sentry_value_set_by_key(context, key, sentry_value_new_uint64(value));
-}
+#else
 
 sentry_value_t
 sentry__get_memory_context(uint32_t pid)
 {
-    memory_info_t info = { 0 };
-    get_memory_info(&info, pid);
-    sentry_value_t contexts = sentry_value_new_object();
-    set_memory_value(contexts, "app", "app_memory", info.app_memory);
-    set_memory_value(contexts, "device", "memory_size", info.memory_size);
-    set_memory_value(contexts, "device", "free_memory", info.free_memory);
-    set_memory_value(contexts, "device", "usable_memory", info.usable_memory);
-    return contexts;
+    (void)pid;
+    return sentry_value_new_object();
 }
 
 #endif
