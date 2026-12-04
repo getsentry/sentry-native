@@ -1171,7 +1171,16 @@ get_memory_info(memory_info_t *info, uint32_t pid)
     if (host_page_size(host, &page_size) == KERN_SUCCESS
         && host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count)
             == KERN_SUCCESS) {
-        info->free_memory = (uint64_t)vm.free_count * page_size;
+        // Report available memory as on Linux and Windows: physical memory
+        // minus app, wired and compressed memory, as in Activity Monitor.
+        // sentry-cocoa reports unused pages instead, which stay close to zero
+        // because macOS fills spare memory with file cache.
+        uint64_t used = ((uint64_t)vm.internal_page_count - vm.purgeable_count
+                            + vm.wire_count + vm.compressor_page_count)
+            * page_size;
+        if (info->memory_size > used) {
+            info->free_memory = info->memory_size - used;
+        }
         info->usable_memory = ((uint64_t)vm.active_count + vm.inactive_count
                                   + vm.wire_count + vm.free_count)
             * page_size;
