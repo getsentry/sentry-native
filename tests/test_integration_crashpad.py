@@ -30,8 +30,7 @@ from .conditions import (
     has_files,
     has_oom,
     has_system_proxy,
-    is_qemu,
-    is_riscv,
+    is_qemu_user,
 )
 from .proxy import (
     setup_proxy_env_vars,
@@ -56,9 +55,9 @@ from .assertions import (
     wait_for_file,
 )
 
-# ptrace is unavailable under RISC-V user-mode emulation
+# ptrace is unavailable under user-mode emulation
 pytestmark = pytest.mark.skipif(
-    not has_crashpad or (is_riscv and is_qemu),
+    not has_crashpad or is_qemu_user,
     reason="Tests need a crashpad backend and a valid environment for it",
 )
 
@@ -250,6 +249,7 @@ def _setup_crashpad_proxy_test(cmake, httpserver, proxy):
     return env, proxy_process, tmp_path, port
 
 
+@pytest.mark.xdist_group("proxy")
 def test_crashpad_crash_proxy_env(cmake, httpserver):
     proxy_process = None  # store the proxy process to terminate it later
     try:
@@ -274,6 +274,7 @@ def test_crashpad_crash_proxy_env(cmake, httpserver):
         proxy_test_finally(1, httpserver, proxy_process)
 
 
+@pytest.mark.xdist_group("proxy")
 def test_crashpad_crash_proxy_env_port_incorrect(cmake, httpserver):
     proxy_process = None  # store the proxy process to terminate it later
     try:
@@ -298,6 +299,7 @@ def test_crashpad_crash_proxy_env_port_incorrect(cmake, httpserver):
         proxy_test_finally(0, httpserver, proxy_process)
 
 
+@pytest.mark.xdist_group("proxy")
 def test_crashpad_proxy_set_empty(cmake, httpserver):
     proxy_process = None  # store the proxy process to terminate it later
     try:
@@ -331,6 +333,7 @@ def test_crashpad_proxy_set_empty(cmake, httpserver):
     reason="system proxy discovery requires macOS or non-MinGW Windows builds",
 )
 @pytest.mark.parametrize("proxy_empty", [False, True])
+@pytest.mark.xdist_group("proxy")
 def test_crashpad_proxy_system(cmake, httpserver, proxy_empty):
     proxy_process = None  # store the proxy process to terminate it later
     try:
@@ -358,6 +361,7 @@ def test_crashpad_proxy_system(cmake, httpserver, proxy_empty):
         )
 
 
+@pytest.mark.xdist_group("proxy")
 def test_crashpad_proxy_https_not_http(cmake, httpserver):
     proxy_process = None  # store the proxy process to terminate it later
     # we start the proxy but expect it to remain unused (dsn is http, so shouldn't use https proxy)
@@ -397,6 +401,7 @@ def test_crashpad_proxy_https_not_http(cmake, httpserver):
     ],
 )
 @pytest.mark.parametrize("proxy_running", [True, False])
+@pytest.mark.xdist_group("proxy")
 def test_crashpad_crash_proxy(cmake, httpserver, run_args, proxy_running):
     proxy_process = None  # store the proxy process to terminate it later
     expected_logsize = 0
@@ -1002,12 +1007,8 @@ def test_disable_backend(cmake, httpserver):
     sys.platform != "darwin" or not os.getenv("CI"),
     reason="retry mechanism test only runs on macOS in CI",
 )
-def test_crashpad_retry(cmake, httpserver):
+def test_crashpad_retry(cmake, httpserver, unreachable_dsn):
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "crashpad"})
-
-    subprocess.run(
-        ["sudo", "ifconfig", "lo0", "down"]
-    )  # Disables the loopback network interface
 
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
     httpserver.expect_oneshot_request("/api/123456/minidump/").respond_with_data("OK")
@@ -1018,14 +1019,20 @@ def test_crashpad_retry(cmake, httpserver):
         "sentry_test_integration",
         ["log", "crash"],
         expect_failure=True,
-        env=env,
+        env=dict(os.environ, SENTRY_DSN=unreachable_dsn),
     )
 
     assert len(httpserver.log) == 0
 
-    subprocess.run(
-        ["sudo", "ifconfig", "lo0", "up"], check=True
-    )  # Enables the loopback network interface again
+    # the handler keeps the report locked until its upload attempt fails
+    database = os.path.realpath(tmp_path / ".sentry-native")
+    handlers = [
+        p
+        for p in psutil.process_iter(["cmdline"])
+        if any(database in arg for arg in p.info["cmdline"] or [])
+    ]
+    psutil.wait_procs(handlers, timeout=10)
+
     # don't rmtree here, we don't want to be isolated (example should pick up previous crash from .sentry-native DB)
     # we also sleep to give Crashpad enough time to handle the previous crash
     run(tmp_path, "sentry_test_integration", ["log", "sleep"], env=env)
@@ -1713,7 +1720,7 @@ def test_crashpad_busy_handler_crash(cmake, httpserver):
     httpserver.expect_oneshot_request("/api/123456/minidump/").respond_with_data("OK")
 
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
-    child, _ = start_until_handler(tmp_path, ["crash"], env)
+    child, handler = start_until_handler(tmp_path, ["crash"], env)
     instances = []
     try:
         pipe = next(
@@ -1728,8 +1735,18 @@ def test_crashpad_busy_handler_crash(cmake, httpserver):
             child.wait(timeout=30)
     finally:
         child.kill()
+        # a late upload would reach the next test's server
+        try:
+            handler.kill()
+        except psutil.NoSuchProcess:
+            pass
         for instance in instances:
             instance.close()
+        print(
+            (tmp_path / "stalled-handler.log").read_text(
+                encoding="utf-8", errors="replace"
+            )
+        )
 
     assert waiting.result
     assert len(httpserver.log) == 1

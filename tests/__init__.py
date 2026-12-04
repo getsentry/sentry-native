@@ -10,6 +10,7 @@ import pytest
 import pprint
 import textwrap
 import socket
+import psutil
 
 sourcedir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -24,9 +25,26 @@ def lib_name(name):
 
 
 def adb(*args, **kwargs):
-    return subprocess.run(
-        ["{}/platform-tools/adb".format(os.environ["ANDROID_HOME"]), *args], **kwargs
-    )
+    # keep stdin open until adb exits, because Android 8 adbd drops the exit
+    # status of a command that exits before the client closes its stdin
+    read_fd, write_fd = os.pipe()
+    try:
+        return subprocess.run(
+            ["{}/platform-tools/adb".format(os.environ["ANDROID_HOME"]), *args],
+            stdin=read_fd,
+            **kwargs,
+        )
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+# xdist workers share the device
+android_tmp = "/data/local/tmp"
+# `scripts/setup-android-sanitizer.sh` pushes the sanitizer runtime here
+android_library_path = f".:{android_tmp}"
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    android_tmp += "/" + os.environ["PYTEST_XDIST_WORKER"]
 
 
 def exe_name(name):
@@ -180,6 +198,31 @@ def extract_request(httpserver_log, cond):
     return (None, httpserver_log)
 
 
+def _run_process(args, cwd, check, timeout, **kwargs):
+    with subprocess.Popen(args, cwd=cwd, **kwargs) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            if sys.platform == "win32":
+                # kill the processes in `cwd` that keep the pipes open, which
+                # `subprocess.run()` would wait for forever
+                for p in psutil.process_iter(["exe"]):
+                    try:
+                        exe = p.info["exe"]
+                        if exe and os.path.samefile(os.path.dirname(exe), cwd):
+                            p.kill()
+                    except (OSError, psutil.Error):
+                        pass
+                process.communicate()
+            else:
+                process.wait()
+            raise
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, args, stdout, stderr)
+    return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+
+
 def run(
     cwd, exe, args, expect_failure=False, env=None, wait_for_daemon=False, **kwargs
 ):
@@ -202,21 +245,18 @@ def run(
         # so we basically echo the return code, and parse it manually
         is_pipe = kwargs.get("stdout") == subprocess.PIPE
         kwargs["stdout"] = subprocess.PIPE
-        child = subprocess.run(
-            [
-                "{}/platform-tools/adb".format(os.environ["ANDROID_HOME"]),
-                "shell",
-                # Android by default only searches for libraries in system
-                # directories and the app directory, and only supports RUNPATH
-                # since API-24.
-                # Since we are no "app" in that sense, we can use
-                # `LD_LIBRARY_PATH` to force the android dynamic loader to
-                # load `libsentry.so` from the correct library.
-                # See https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#dt_runpath-support-available-in-api-level-24
-                "cd /data/local/tmp && LD_LIBRARY_PATH=. ./{} {}; echo -n ret:$?".format(
-                    exe, " ".join(args)
-                ),
-            ],
+        child = adb(
+            "shell",
+            # Android by default only searches for libraries in system
+            # directories and the app directory, and only supports RUNPATH
+            # since API-24.
+            # Since we are no "app" in that sense, we can use
+            # `LD_LIBRARY_PATH` to force the android dynamic loader to
+            # load `libsentry.so` from the correct library.
+            # See https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#dt_runpath-support-available-in-api-level-24
+            "cd {} && LD_LIBRARY_PATH={} ./{} {}; echo -n ret:$?".format(
+                android_tmp, android_library_path, exe, " ".join(args)
+            ),
             check=check,
             **kwargs,
         )
@@ -278,7 +318,7 @@ def run(
             *cmd,
         ]
     try:
-        result = subprocess.run([*cmd, *args], cwd=cwd, env=env, check=check, **kwargs)
+        result = _run_process([*cmd, *args], cwd=cwd, env=env, check=check, **kwargs)
         if wait_for_daemon:
             assert _wait_for_daemon(
                 cwd, started_at
@@ -292,10 +332,10 @@ def run(
                 result.returncode == 0
             ), f"command failed unexpectedly: {cmd} {" ".join(args)}"
         return result
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as e:
         raise pytest.fail.Exception(
-            "running command failed: {cmd} {args}".format(
-                cmd=" ".join(cmd), args=" ".join(args)
+            "running command failed with exit status {rc}: {cmd} {args}".format(
+                rc=e.returncode, cmd=" ".join(cmd), args=" ".join(args)
             )
         ) from None
 

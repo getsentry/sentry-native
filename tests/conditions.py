@@ -9,6 +9,10 @@ is_x86 = os.environ.get("TEST_X86")
 is_arm32 = bool(os.environ.get("TEST_ARM32"))
 is_riscv = bool(os.environ.get("TEST_RISCV"))
 is_qemu = bool(os.environ.get("TEST_QEMU"))
+# qemu-user runs RISC-V and arm32 on hosts without AArch32
+is_qemu_user = is_qemu and (
+    is_riscv or os.path.exists("/proc/sys/fs/binfmt_misc/qemu-arm")
+)
 # opt-in because the tests change the user's system proxy settings (with sudo on macOS)
 has_system_proxy = bool(os.environ.get("TEST_SYSTEM_PROXY"))
 is_asan = "asan" in os.environ.get("RUN_ANALYZER", "")

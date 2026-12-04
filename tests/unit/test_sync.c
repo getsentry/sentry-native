@@ -400,27 +400,6 @@ SENTRY_TEST(task_queue)
     sentry__mutex_unlock(&executed_lock);
 }
 
-SENTRY_TEST(bgworker_flush)
-{
-    sentry_bgworker_t *bgw = sentry__bgworker_new(NULL, NULL);
-    TEST_ASSERT(!!bgw);
-    sentry__bgworker_submit(bgw, sleep_task, NULL, NULL);
-
-    sentry__bgworker_start(bgw);
-
-    // first flush times out
-    int flush = sentry__bgworker_flush(bgw, 500);
-    TEST_CHECK_INT_EQUAL(flush, 1);
-
-    // second flush succeeds
-    flush = sentry__bgworker_flush(bgw, 1000);
-    TEST_CHECK_INT_EQUAL(flush, 0);
-
-    int shutdown = sentry__bgworker_shutdown(bgw, 500);
-    TEST_CHECK_INT_EQUAL(shutdown, 0);
-    sentry__bgworker_decref(bgw);
-}
-
 static void
 noop_task(void *UNUSED(data), void *UNUSED(state))
 {
@@ -439,6 +418,7 @@ SENTRY__MUTEX_INIT_DYN(blocker_lock)
 static sentry_mutex_t blocker_lock = SENTRY__MUTEX_INIT;
 #endif
 static bool blocker_released;
+static volatile long blocker_started;
 
 static void
 blocker_task(void *UNUSED(data), void *UNUSED(state))
@@ -449,6 +429,37 @@ blocker_task(void *UNUSED(data), void *UNUSED(state))
         sentry__cond_wait_timeout(&blocker_signal, &blocker_lock, 100);
     }
     sentry__mutex_unlock(&blocker_lock);
+}
+
+SENTRY_TEST(bgworker_flush)
+{
+    SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
+    sentry__cond_init(&blocker_signal);
+    blocker_released = false;
+
+    sentry_bgworker_t *bgw = sentry__bgworker_new(NULL, NULL);
+    TEST_ASSERT(!!bgw);
+    sentry__bgworker_submit(bgw, blocker_task, NULL, NULL);
+
+    sentry__bgworker_start(bgw);
+
+    // first flush times out
+    int flush = sentry__bgworker_flush(bgw, 500);
+    TEST_CHECK_INT_EQUAL(flush, 1);
+
+    sentry__mutex_lock(&blocker_lock);
+    blocker_released = true;
+    sentry__cond_wake(&blocker_signal);
+    sentry__mutex_unlock(&blocker_lock);
+
+    // second flush succeeds
+    flush = sentry__bgworker_flush(bgw, 5000);
+    TEST_CHECK_INT_EQUAL(flush, 0);
+
+    int shutdown = sentry__bgworker_shutdown(bgw, 500);
+    TEST_CHECK_INT_EQUAL(shutdown, 0);
+    sentry__bgworker_decref(bgw);
+    sentry__cond_free(&blocker_signal);
 }
 
 struct order_state {
@@ -627,6 +638,7 @@ blocking_record_task(void *data, void *_state)
 {
     struct order_state *state = (struct order_state *)_state;
     state->order[state->count++] = (int)(size_t)data;
+    sentry__atomic_store(&blocker_started, 1);
 
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__mutex_lock(&blocker_lock);
@@ -641,6 +653,7 @@ SENTRY_TEST(bgworker_delayed_current)
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__cond_init(&blocker_signal);
     blocker_released = false;
+    blocker_started = 0;
 
     struct order_state os;
     os.count = 0;
@@ -652,7 +665,7 @@ SENTRY_TEST(bgworker_delayed_current)
     sentry__bgworker_submit(bgw, blocking_record_task, NULL, (void *)1);
 
     sentry__bgworker_start(bgw);
-    sleep_ms(100);
+    TEST_CHECK(wait_for_atomic_value(&blocker_started, 1));
 
     // submit_at(0) would insert before head without the current_task guard
     sentry__bgworker_submit_at(bgw, record_order_task, NULL, (void *)2, 0);
@@ -707,6 +720,7 @@ SENTRY_TEST(bgworker_delayed_drop_current)
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__cond_init(&blocker_signal);
     blocker_released = false;
+    blocker_started = 0;
 
     struct order_state os;
     os.count = 0;
@@ -719,7 +733,7 @@ SENTRY_TEST(bgworker_delayed_drop_current)
     sentry__bgworker_submit(bgw, record_order_task, NULL, (void *)2);
 
     sentry__bgworker_start(bgw);
-    sleep_ms(100);
+    TEST_CHECK(wait_for_atomic_value(&blocker_started, 1));
 
     // drop the currently executing task A
     sentry__bgworker_foreach_matching(
@@ -749,6 +763,7 @@ SENTRY_TEST(bgworker_delayed_drop_next)
     SENTRY__MUTEX_INIT_DYN_ONCE(blocker_lock);
     sentry__cond_init(&blocker_signal);
     blocker_released = false;
+    blocker_started = 0;
 
     struct order_state os;
     os.count = 0;
@@ -762,7 +777,7 @@ SENTRY_TEST(bgworker_delayed_drop_next)
     sentry__bgworker_submit(bgw, record_order_task, NULL, (void *)3);
 
     sentry__bgworker_start(bgw);
-    sleep_ms(100);
+    TEST_CHECK(wait_for_atomic_value(&blocker_started, 1));
 
     // drop B (next after current_task A)
     sentry__bgworker_foreach_matching(
@@ -980,11 +995,11 @@ SENTRY_TEST(threadpool_flush_wakes_all)
     const uint64_t started = sentry__monotonic_time();
     while (flush_state.flushed < FLUSH_THREADS) {
         const uint64_t elapsed = sentry__monotonic_time() - started;
-        if (elapsed >= 1000) {
+        if (elapsed >= 5000) {
             break;
         }
         sentry__cond_wait_timeout(
-            &flush_state.cond, &flush_state.lock, 1000 - elapsed);
+            &flush_state.cond, &flush_state.lock, 5000 - elapsed);
     }
     const bool woke_all = flush_state.flushed == FLUSH_THREADS;
     sentry__mutex_unlock(&flush_state.lock);

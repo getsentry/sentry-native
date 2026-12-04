@@ -541,6 +541,7 @@ class StallChild:
     """Runs the `native_stall` unit test, which waits for `proceed` at each step."""
 
     def __init__(self, tmp_path, mode, dsn):
+        self.tmp_path = tmp_path
         self.child = subprocess.Popen(
             [
                 *run_command(str(tmp_path / "sentry_test_unit")),
@@ -580,12 +581,17 @@ class StallChild:
         self.child.stdin.flush()
 
     def daemon(self):
-        # Wine reparents the processes it spawns
-        procs = (
-            psutil.process_iter()
-            if is_wine
-            else psutil.Process(self.child.pid).children()
-        )
+        if is_wine:
+            # Wine reparents the processes it spawns, so tell this daemon apart
+            # from those of other xdist workers by its path
+            path = "Z:" + str(self.tmp_path / "sentry-crash.exe").replace("/", "\\")
+            procs = [
+                proc
+                for proc in psutil.process_iter(["cmdline"])
+                if (proc.info["cmdline"] or [])[:1] == [path]
+            ]
+        else:
+            procs = psutil.Process(self.child.pid).children()
         for proc in procs:
             if "sentry-crash" in proc.name():
                 return proc
@@ -2172,6 +2178,7 @@ def test_native_shutdown_during_crash(cmake):
     )
 
 
+@pytest.mark.xdist_group("proxy")
 def test_native_proxy_set_empty(cmake, httpserver):
     proxy_process = None  # store the proxy process to terminate it later
     try:
@@ -2207,6 +2214,7 @@ def test_native_proxy_set_empty(cmake, httpserver):
     reason="only the WinHTTP transport reads the system proxy",
 )
 @pytest.mark.parametrize("proxy_empty", [False, True])
+@pytest.mark.xdist_group("proxy")
 def test_native_proxy_system(cmake, httpserver, proxy_empty):
     proxy_process = None  # store the proxy process to terminate it later
     try:
