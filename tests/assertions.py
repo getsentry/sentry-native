@@ -939,3 +939,11 @@ def assert_crash_stack(event):
     # ARM32 frame-pointer fallback can provide only the faulting instruction
     if "pc" not in registers or "x0" in registers:
         assert len(ips) > 1
+
+
+def assert_memory_context(event):
+    device = event["contexts"]["device"]
+    assert 0 < device["free_memory"] <= device["memory_size"]
+    if sys.platform == "darwin":
+        assert 0 < device["usable_memory"] <= device["memory_size"]
+    assert event["contexts"]["app"]["app_memory"] > 0

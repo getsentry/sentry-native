@@ -4441,6 +4441,11 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
 #elif defined(SENTRY_PLATFORM_ANDROID)
     ensure_device_context(base);
 #endif
+    sentry_value_t contexts
+        = sentry__get_memory_context((uint32_t)ctx->crashed_pid);
+    sentry__value_merge_objects(
+        contexts, sentry_value_get_by_key(base, "contexts"));
+    sentry_value_set_by_key(base, "contexts", contexts);
 
     // Apply the app's current upload gate (user consent, offline mode) before
     // submitting anything below, including the dumped run envelopes.

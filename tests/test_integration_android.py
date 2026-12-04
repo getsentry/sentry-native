@@ -3,6 +3,7 @@ import time
 import pytest
 
 from . import Envelope, adb, run
+from .assertions import assert_memory_context
 from .conditions import has_native, is_android, is_asan, is_tsan
 
 pytestmark = pytest.mark.skipif(
@@ -77,6 +78,7 @@ def test_native_android(cmake):
         assert device["model"] == getprop("ro.product.model")
         assert device["model_id"] == getprop("ro.build.id")
         assert device["family"] == device["model"].split(" ")[0]
+        assert_memory_context(event)
 
         # the daemon unwinds the unedited frame-pointer capture with CFI
         frames = event["exception"]["values"][0]["stacktrace"]["frames"]

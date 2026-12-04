@@ -24,8 +24,9 @@ from .assertions import (
     assert_crash_hint_attachments,
     wait_for,
     assert_crash_stack,
+    assert_memory_context,
 )
-from .conditions import has_breakpad, has_files, is_qemu, is_wine
+from .conditions import has_breakpad, has_files, is_android, is_qemu, is_wine
 
 
 @pytest.mark.skipif(is_qemu, reason="unreliable under qemu-user")
@@ -57,6 +58,8 @@ def test_capture_stdout(cmake):
     assert_stacktrace(envelope)
 
     assert_event(envelope)
+    if not is_android:
+        assert_memory_context(envelope.get_event())
 
 
 @pytest.mark.skipif(is_qemu, reason="unreliable under qemu-user")
@@ -273,6 +276,8 @@ def test_inproc_crash_stdout(cmake):
     assert_breadcrumb(envelope)
     assert_attachment(envelope)
     assert_inproc_crash(envelope)
+    if not is_android:
+        assert_memory_context(envelope.get_event())
 
 
 @pytest.mark.parametrize(
