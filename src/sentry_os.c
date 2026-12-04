@@ -1304,10 +1304,10 @@ sentry__get_memory_context(uint32_t pid)
     memory_info_t info = { 0 };
     get_memory_info(&info, pid);
     sentry_value_t contexts = sentry_value_new_object();
+    set_memory_value(contexts, "app", "app_memory", info.app_memory);
     set_memory_value(contexts, "device", "memory_size", info.memory_size);
     set_memory_value(contexts, "device", "free_memory", info.free_memory);
     set_memory_value(contexts, "device", "usable_memory", info.usable_memory);
-    set_memory_value(contexts, "app", "app_memory", info.app_memory);
     return contexts;
 }
 
