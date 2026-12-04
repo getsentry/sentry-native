@@ -10,6 +10,7 @@
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
 - Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
+- Report device and app memory in captured events and in crashes of the `inproc` and `native` backends on Linux, macOS, and Windows, and in `native` crashes on Android. ([#2378](https://github.com/getsentry/sentry-native/pull/2378))
 
 **Fixes**:
 
