@@ -5,6 +5,8 @@
 **Breaking / Important behavior changes**:
 
 - Rename `SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY` and `SENTRY_THREAD_STACKWALK_MODE_HUNG_ONLY` to `SENTRY_THREAD_STACKWALK_MODE_SINGLE`. ([#2345](https://github.com/getsentry/sentry-native/pull/2345))
+- macOS: The new `apple` transport, based on `NSURLSession`, is now the default HTTP transport on macOS. It follows the system proxy and certificate trust settings. Pass `-DSENTRY_TRANSPORT=curl` to keep using `curl`. ([#2302](https://github.com/getsentry/sentry-native/pull/2302))
+  - NOTE: Static builds (such as downstream SDKs) no longer need to link `libcurl` on macOS. Link the `Foundation` and `Security` system frameworks instead.
 
 **Features**:
 
