@@ -9,6 +9,7 @@
 **Features**:
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
+- Native: SMART minidumps now also capture referenced read-only module data, such as string literals. ([#2321](https://github.com/getsentry/sentry-native/pull/2321))
 
 **Fixes**:
 
