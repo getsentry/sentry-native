@@ -3394,7 +3394,7 @@ enrich_stacktrace(const sentry_crash_context_t *ctx, sentry_value_t stacktrace)
  * Build a native event and set the level, mechanism, and handled state
  *
  * @param ctx Crash context
- * @param base Staged event received from the parent process
+ * @param base Staged event received from the parent process, completed in place
  * @param level Event level (e.g. "fatal")
  * @param mechanism_type Exception mechanism type (e.g. "signalhandler")
  * @param handled Whether the mechanism was handled
@@ -3403,7 +3403,7 @@ static sentry_value_t
 build_native_event(const sentry_crash_context_t *ctx, sentry_value_t base,
     const char *level, const char *mechanism_type, bool handled)
 {
-    sentry_value_t event = sentry__value_clone(base);
+    sentry_value_t event = sentry_value_incref(base);
     sentry__ensure_event_id(event, NULL);
 
 #if defined(SENTRY_PLATFORM_WINDOWS)
@@ -3971,7 +3971,7 @@ write_envelope_with_minidump(const sentry_options_t *options,
     sentry_value_t base, const char *minidump_path, sentry_path_t *run_folder,
     sentry_value_t attachments)
 {
-    sentry_value_t event = sentry__value_clone(base);
+    sentry_value_t event = sentry_value_incref(base);
     // The minidump holds the exception. Drop the one built for `on_crash`.
     sentry_value_remove_by_key(event, "exception");
 #if defined(SENTRY_PLATFORM_WINDOWS)
