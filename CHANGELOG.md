@@ -5,6 +5,7 @@
 **Features**:
 
 - Android: Attach the stack traces of all threads to app-hang events through the NDK bindings via `NdkOptions.setAppHangAttachAllThreads()`. ([#2344](https://github.com/getsentry/sentry-native/pull/2344))
+- Native/Windows: add a version resource to `sentry-crash.exe`. ([#2376](https://github.com/getsentry/sentry-native/pull/2376))
 
 **Fixes**:
 
