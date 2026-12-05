@@ -567,6 +567,7 @@ enum {
     RESULT_ERROR = -1,
     RESULT_SHUTDOWN = -2,
     RESULT_DISCARD = -3,
+    RESULT_OOM = -4,
 };
 
 static bool
@@ -691,6 +692,9 @@ static int
 tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
     sentry_envelope_item_t *item, const sentry_attachment_ref_t *ref)
 {
+    if (!state->dsn || !state->dsn->is_valid) {
+        return RESULT_DISCARD;
+    }
     sentry_path_t *att_file = sentry__path_join_filename(cache_path, ref->path);
     if (!att_file || !sentry__path_is_file(att_file)
         || sentry__path_is_symlink(att_file)) {
@@ -718,7 +722,7 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
         sentry_free(upload_url);
         if (!req) {
             sentry__path_free(att_file);
-            return RESULT_DISCARD;
+            return RESULT_OOM;
         }
 
         int status_code = http_send_request(state, req, &resp);
@@ -744,7 +748,7 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
         }
         if (!create && !location) {
             sentry__path_free(att_file);
-            return RESULT_DISCARD;
+            return RESULT_OOM;
         }
     }
     if (create) {
@@ -753,7 +757,7 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
             file_size, ref->attachment_type, state->dsn, state->user_agent);
         if (!req) {
             sentry__path_free(att_file);
-            return RESULT_DISCARD;
+            return RESULT_OOM;
         }
 
         int status_code = http_send_request(state, req, &resp);
@@ -784,7 +788,7 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
                 item, ref->path, location, chunk_size)) {
             sentry_free(location);
             sentry__path_free(att_file);
-            return RESULT_DISCARD;
+            return RESULT_OOM;
         }
     }
 
@@ -793,6 +797,10 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
     // PATCH itself needs an absolute URL.
     char *patch_url = sentry__dsn_resolve_url(state->dsn, location);
     sentry_free(location);
+    if (!patch_url) {
+        sentry__path_free(att_file);
+        return create ? RESULT_DISCARD : RESULT_OOM;
+    }
     int result = RESULT_OK;
     // When resuming at the end of the file, an empty PATCH retrieves the
     // final attachment Location for the placeholder.
@@ -804,7 +812,7 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
         req = prepare_tus_upload_request(patch_url, att_file, file_size,
             upload_offset, len, state->dsn, state->user_agent);
         if (!req) {
-            result = RESULT_DISCARD;
+            result = RESULT_OOM;
             break;
         }
 
@@ -829,7 +837,7 @@ tus_upload_file(http_transport_state_t *state, const sentry_path_t *cache_path,
             if (upload_offset == file_size
                 && !sentry__envelope_item_resolve_attachment_ref(
                     item, NULL, resp.location, 0)) {
-                result = RESULT_ERROR;
+                result = RESULT_OOM;
             }
         }
         http_response_cleanup(&resp);
@@ -929,9 +937,9 @@ prune_attachment_refs(const sentry_run_t *run, sentry_value_t paths,
 }
 
 // Walk attachment-ref items: upload new ones and resume previously interrupted
-// ones. Local and HTTP errors drop the affected item; recoverable network
-// errors and resumable uploads keep the envelope intact for transport retry,
-// caching, or shutdown persistence.
+// ones. Local and HTTP errors drop the affected item. Allocation failures,
+// recoverable network errors and resumable uploads keep the envelope intact
+// for transport retry, caching, or the next launch.
 static int
 resolve_attachment_refs(
     http_transport_state_t *state, sentry_envelope_t *envelope)
@@ -984,7 +992,7 @@ resolve_attachment_refs(
             continue;
         }
 
-        if (result == RESULT_SHUTDOWN
+        if (result == RESULT_SHUTDOWN || result == RESULT_OOM
             || (result == RESULT_ERROR
                 && (sentry__atomic_fetch(&state->retry_enabled)
                     || state->cache_keep))) {
@@ -1127,7 +1135,7 @@ http_send_task(void *_envelope, void *_state)
             // Keep attachment-ref cache siblings for retry on restart.
             ref_owner = envelope;
         } else if (sentry_value_get_length(ref_paths) > 0
-            && status_code == RESULT_SHUTDOWN
+            && (status_code == RESULT_SHUTDOWN || status_code == RESULT_OOM)
             && sentry__run_write_envelope(state->run, envelope)) {
             // Keep attachment-ref cache siblings for the persisted envelope.
             ref_owner = envelope;
