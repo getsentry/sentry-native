@@ -1701,7 +1701,10 @@ sentry__crash_scope_event(const sentry_crash_scope_t *scope)
 {
     sentry_value_t event = scope->initialized
         ? sentry__value_clone(scope->event)
-        : sentry_value_new_event();
+        : sentry_value_new_null();
+    if (sentry_value_is_null(event)) {
+        event = sentry_value_new_event();
+    }
     sentry_value_set_by_key(
         event, "breadcrumbs", sentry__ringbuffer_to_list(scope->breadcrumbs));
     sentry_value_set_by_key(
