@@ -14,6 +14,10 @@
 #    include <sys/mman.h>
 #    include <unistd.h>
 #endif
+#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)
+#    include "sentry_string.h"
+#    include <winternl.h>
+#endif
 
 SENTRY_TEST(module_finder)
 {
@@ -363,5 +367,69 @@ SENTRY_TEST(module_finder_remapped_image)
 
     TEST_CHECK(found);
     TEST_MSG("Expected a module at %s", expected);
+#endif
+}
+
+SENTRY_TEST(module_finder_nt_path)
+{
+#if !defined(SENTRY_PLATFORM_WINDOWS) || defined(SENTRY_PLATFORM_XBOX)
+    SKIP_TEST();
+#else
+    HMODULE exe = GetModuleHandleW(NULL);
+    wchar_t path[MAX_PATH];
+    TEST_ASSERT(GetModuleFileNameW(exe, path, MAX_PATH) > 0);
+
+    HANDLE file = CreateFileW(path, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, 0, NULL);
+    TEST_ASSERT(file != INVALID_HANDLE_VALUE);
+    wchar_t nt_path[MAX_PATH];
+    DWORD len
+        = GetFinalPathNameByHandleW(file, nt_path, MAX_PATH, VOLUME_NAME_NT);
+    CloseHandle(file);
+    if (len == 0) {
+        // e.g. Wine's unix drive has no NT device path
+        SKIP_TEST();
+    }
+    TEST_ASSERT(len < MAX_PATH);
+
+    UNICODE_STRING *name = NULL;
+    PPEB peb = NtCurrentTeb()->ProcessEnvironmentBlock;
+    LIST_ENTRY *head = &peb->Ldr->InMemoryOrderModuleList;
+    for (LIST_ENTRY *it = head->Flink; it != head && !name; it = it->Flink) {
+        LDR_DATA_TABLE_ENTRY *entry
+            = CONTAINING_RECORD(it, LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks);
+        if (entry->DllBase == exe) {
+            name = &entry->FullDllName;
+        }
+    }
+    TEST_ASSERT(!!name);
+
+    char *expected = sentry__string_from_wstr(nt_path);
+    TEST_ASSERT(!!expected);
+
+    // rename the loader entry to its NT path (e.g. hotpatch images)
+    UNICODE_STRING original = *name;
+    name->Buffer = nt_path;
+    name->Length = (USHORT)(len * sizeof(wchar_t));
+    name->MaximumLength = (USHORT)sizeof(nt_path);
+
+    sentry_clear_modulecache();
+    sentry_value_t modules = sentry_get_modules_list();
+    *name = original;
+
+    bool found = false;
+    for (size_t i = 0; i < sentry_value_get_length(modules); i++) {
+        sentry_value_t mod = sentry_value_get_by_index(modules, i);
+        const char *code_file
+            = sentry_value_as_string(sentry_value_get_by_key(mod, "code_file"));
+        found |= strcmp(code_file, expected) == 0;
+    }
+    sentry_value_decref(modules);
+    sentry_clear_modulecache();
+
+    TEST_CHECK(found);
+    TEST_MSG("Expected a module at %s", expected);
+    sentry_free(expected);
 #endif
 }
