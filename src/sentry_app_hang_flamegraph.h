@@ -49,10 +49,10 @@ void sentry__app_hang_flamegraph_clear(sentry_app_hang_flamegraph_t *fg);
  * Merges one sample into the tree. `ips` holds the instruction pointers of the
  * sampled thread, innermost first, as `sentry__thread_stackwalk` returns them.
  *
- * The innermost address is the interrupted instruction and is kept as is. Every
- * other address is a return address, and is moved back by one byte into the
- * call instruction, because Sentry symbolicates flamegraph frames without
- * adjusting them.
+ * Addresses are kept as captured: the innermost one is the interrupted
+ * instruction, the others are return addresses. This is the convention Relay
+ * expects (as in the Cocoa SDK): it adjusts return addresses when it builds
+ * the event's stack trace from the flamegraph.
  *
  * When the tree runs out of nodes or frames, the sample is cut at that depth
  * and the tree is marked truncated. Does not allocate or lock.
