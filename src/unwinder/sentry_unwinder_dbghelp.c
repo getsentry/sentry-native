@@ -126,6 +126,10 @@ sentry__unwind_stack_dbghelp(
     }
 #endif
 
+    if (!uctx) {
+        return 0;
+    }
+
     sentry__init_dbghelp();
 
     CONTEXT ctx = *uctx->exception_ptrs.ContextRecord;
