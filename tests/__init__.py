@@ -198,6 +198,20 @@ def extract_request(httpserver_log, cond):
     return (None, httpserver_log)
 
 
+def kill_processes(cwd):
+    """Kill the processes whose executable lives in `cwd`, and wait for them."""
+    procs = []
+    for p in psutil.process_iter(["exe"]):
+        try:
+            exe = p.info["exe"]
+            if exe and os.path.samefile(os.path.dirname(exe), cwd):
+                p.kill()
+                procs.append(p)
+        except (OSError, psutil.Error):
+            pass
+    psutil.wait_procs(procs, timeout=10)
+
+
 def _run_process(args, cwd, check, timeout, **kwargs):
     with subprocess.Popen(args, cwd=cwd, **kwargs) as process:
         try:
@@ -207,13 +221,7 @@ def _run_process(args, cwd, check, timeout, **kwargs):
             if sys.platform == "win32":
                 # kill the processes in `cwd` that keep the pipes open, which
                 # `subprocess.run()` would wait for forever
-                for p in psutil.process_iter(["exe"]):
-                    try:
-                        exe = p.info["exe"]
-                        if exe and os.path.samefile(os.path.dirname(exe), cwd):
-                            p.kill()
-                    except (OSError, psutil.Error):
-                        pass
+                kill_processes(cwd)
                 process.communicate()
             else:
                 process.wait()

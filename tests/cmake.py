@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from filelock import FileLock
 
-from . import adb, android_tmp, exe_name, lib_name
+from . import adb, android_tmp, exe_name, kill_processes, lib_name
 from .conditions import has_sccache
 from .build_config import (
     get_android_config,
@@ -120,7 +120,14 @@ class CMake:
         build_tmp_path = cwd
 
         # ensure that there are no left-overs from previous runs
-        shutil.rmtree(build_tmp_path / ".sentry-native", ignore_errors=True)
+        database = build_tmp_path / ".sentry-native"
+        if database.exists():
+            try:
+                shutil.rmtree(database)
+            except OSError:
+                # leftover processes, such as a crashpad handler, hold files open
+                kill_processes(build_tmp_path)
+                shutil.rmtree(database)
         if os.environ.get("ANDROID_API"):
             adb("shell", f"rm -rf {android_tmp}/.sentry-native", check=True)
 
