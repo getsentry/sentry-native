@@ -82,6 +82,10 @@ def run_dotnet_divide_by_zero(tmp_path):
     return run_dotnet(tmp_path, ["divide-by-zero"])
 
 
+def run_dotnet_stack_overflow(tmp_path):
+    return run_dotnet(tmp_path, ["stack-overflow"])
+
+
 @pytest.mark.skipif(
     bool(
         sys.platform != "linux"
@@ -187,6 +191,21 @@ def test_dotnet_signals(cmake, backend):
         ), f"Divide by zero run failed.\nstdout:\n{dotnet_run_stdout}\nstderr:\n{dotnet_run_stderr}"
         assert not (database_path / "last_crash").exists(), "A crash was registered"
         assert_empty_run_dir(database_path)
+
+        # this runs the dotnet program with the Native SDK and chain-at-start, when managed code overflows the stack.
+        # CLR aborts the program without returning, so the Native SDK captures the crash before chaining.
+        dotnet_run = run_dotnet_stack_overflow(tmp_path)
+        dotnet_run_stdout, dotnet_run_stderr = dotnet_run.communicate()
+
+        assert dotnet_run.returncode != 0
+        assert any(
+            message in dotnet_run_stderr
+            for message in (
+                "crash has been captured",
+                "Envelope written successfully",
+            )
+        ), f"Stack overflow run failed.\nstdout:\n{dotnet_run_stdout}\nstderr:\n{dotnet_run_stderr}"
+        assert (database_path / "last_crash").exists()
     finally:
         shutil.rmtree(project_fixture_path / ".sentry-native", ignore_errors=True)
         shutil.rmtree(project_fixture_path / "bin", ignore_errors=True)
