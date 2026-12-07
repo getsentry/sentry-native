@@ -305,8 +305,8 @@ spike_frame_id(uintptr_t addr)
 static int32_t
 spike_child(int32_t parent, uint32_t frame)
 {
-    int32_t *link = parent < 0 ? &g_spike_first_root
-                               : &g_spike_nodes[parent].first_child;
+    int32_t *link
+        = parent < 0 ? &g_spike_first_root : &g_spike_nodes[parent].first_child;
     int32_t i = *link;
     for (; i >= 0; i = g_spike_nodes[i].next_sibling) {
         if (g_spike_nodes[i].frame == frame) {
@@ -323,22 +323,25 @@ spike_child(int32_t parent, uint32_t frame)
 }
 
 // Merges samples into the call tree, root (outermost) first. ips[0] is the
-// interrupted PC; every caller frame holds a return address, so it is moved
-// back by one byte into the call instruction, because the backend symbolicates
-// flamegraph frames without adjustment.
+// interrupted PC; every caller frame holds a return address.
 static void
 spike_build_tree(size_t count)
 {
     g_spike_node_count = 0;
     g_spike_frame_count = 0;
     g_spike_first_root = -1;
+    const bool adjust = spike_env("SPIKE_ADJUST", 0) != 0;
     for (size_t s = 0; s < count; s++) {
         const spike_sample_t *sample = &g_spike_samples[s];
         int32_t parent = -1;
         for (size_t k = sample->n; k-- > 0;) {
-            uintptr_t addr = (uintptr_t)sample->ips[k] - (k > 0 ? 1 : 0);
+            // Raw addresses, as Relay expects. SPIKE_ADJUST=1 moves return
+            // addresses back by one, the convention we first tried.
+            uintptr_t addr
+                = (uintptr_t)sample->ips[k] - (adjust && k > 0 ? 1 : 0);
             uint32_t frame = spike_frame_id(addr);
-            int32_t node = frame == UINT32_MAX ? -1 : spike_child(parent, frame);
+            int32_t node
+                = frame == UINT32_MAX ? -1 : spike_child(parent, frame);
             if (node < 0) {
                 break; // full: the rest of this sample is dropped
             }
@@ -368,17 +371,16 @@ spike_flamegraph(uint64_t tid)
     sentry_value_t frames = sentry_value_new_list();
     for (size_t i = 0; i < g_spike_frame_count; i++) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "0x%llx",
-            (unsigned long long)g_spike_frames[i]);
+        snprintf(
+            buf, sizeof(buf), "0x%llx", (unsigned long long)g_spike_frames[i]);
         sentry_value_t f = sentry_value_new_object();
         sentry_value_set_by_key(
             f, "instruction_addr", sentry_value_new_string(buf));
         // After sampling, so dladdr's lock can't deadlock with the hung
         // thread. The real version would use the SDK's module list.
         Dl_info info;
-        const char *module = dladdr((void *)g_spike_frames[i], &info)
-            ? info.dli_fname
-            : NULL;
+        const char *module
+            = dladdr((void *)g_spike_frames[i], &info) ? info.dli_fname : NULL;
         if (module) {
             sentry_value_set_by_key(
                 f, "package", sentry_value_new_string(module));
@@ -445,8 +447,8 @@ spike_dump_frames(const char *path)
                     - (uintptr_t)info.dli_fbase));
         } else {
             // Keeps one line per frame id.
-            fprintf(f, "unknown 0x%llx\n",
-                (unsigned long long)g_spike_frames[i]);
+            fprintf(
+                f, "unknown 0x%llx\n", (unsigned long long)g_spike_frames[i]);
         }
     }
     fclose(f);
@@ -457,7 +459,8 @@ spike_capture(uint64_t hang_time_ms, uint64_t tid)
 {
     const size_t want = (size_t)spike_env("SPIKE_SAMPLES", 0);
     const size_t count = want < SPIKE_MAX_SAMPLES ? want : SPIKE_MAX_SAMPLES;
-    const uint64_t interval_ns = spike_env("SPIKE_INTERVAL_MS", 50) * 1000000ull;
+    const uint64_t interval_ns
+        = spike_env("SPIKE_INTERVAL_MS", 50) * 1000000ull;
     const uint64_t wait_ms = spike_env("SPIKE_WAIT_MS", 1000);
 
     const uint64_t cpu0 = spike_clock_ns(CLOCK_THREAD_CPUTIME_ID);
@@ -467,7 +470,8 @@ spike_capture(uint64_t hang_time_ms, uint64_t tid)
         spike_sleep_until_ns(start + i * interval_ns);
         const uint64_t t0 = spike_clock_ns(CLOCK_MONOTONIC);
         spike_sample_t *s = &g_spike_samples[ok];
-        s->n = stackwalk_thread(tid, s->ips, SENTRY_APP_HANG_MAX_FRAMES, wait_ms);
+        s->n = stackwalk_thread(
+            tid, s->ips, SENTRY_APP_HANG_MAX_FRAMES, wait_ms);
         const uint64_t dt = spike_clock_ns(CLOCK_MONOTONIC) - t0;
         if (s->n > 0) {
             g_spike_ns[ok++] = dt;
@@ -524,8 +528,8 @@ spike_capture(uint64_t hang_time_ms, uint64_t tid)
     }
 
     // The snapshot stack trace on the exception: the first sample, as today.
-    sentry_value_t event = sentry__app_hang_make_event(g_spike_samples[0].ips,
-        g_spike_samples[0].n, hang_time_ms);
+    sentry_value_t event = sentry__app_hang_make_event(
+        g_spike_samples[0].ips, g_spike_samples[0].n, hang_time_ms);
     if (spike_env("SPIKE_DROP_STACKTRACE", 0)) {
         sentry_value_t exc = sentry_value_get_by_index(
             sentry_value_get_by_key(
