@@ -3150,8 +3150,11 @@ get_thread_name(HANDLE hThread, sentry_thread_context_windows_t *tctx)
     static GetThreadDescription_t get_thread_description
         = (GetThreadDescription_t)-1;
     if (get_thread_description == (GetThreadDescription_t)-1) {
-        get_thread_description = (GetThreadDescription_t)GetProcAddress(
-            GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        get_thread_description = kernel32
+            ? (GetThreadDescription_t)GetProcAddress(
+                  kernel32, "GetThreadDescription")
+            : NULL;
     }
 
     tctx->name[0] = '\0';
