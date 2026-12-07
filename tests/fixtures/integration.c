@@ -821,10 +821,8 @@ main(int argc, char **argv)
     }
     const char *shutdown_timeout
         = get_arg_value(argc, argv, "shutdown-timeout");
-    if (shutdown_timeout) {
-        sentry_options_set_shutdown_timeout(
-            options, strtoull(shutdown_timeout, NULL, 10));
-    }
+    sentry_options_set_shutdown_timeout(options,
+        shutdown_timeout ? strtoull(shutdown_timeout, NULL, 10) : 10000);
     const char *transfer_timeout
         = get_arg_value(argc, argv, "transfer-timeout");
     if (transfer_timeout) {

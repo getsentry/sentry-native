@@ -913,7 +913,7 @@ def test_shutdown_timeout(cmake, httpserver):
     run(
         tmp_path,
         "sentry_test_integration",
-        ["log", "capture-multiple", "sleep-after-shutdown"],
+        ["log", "capture-multiple", "sleep-after-shutdown", "shutdown-timeout", "2000"],
         env=env,
     )
 

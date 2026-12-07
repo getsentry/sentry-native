@@ -63,10 +63,6 @@ pytestmark = pytest.mark.skipif(
     reason="Tests need the native backend and HTTP support",
 )
 
-# Sanitizer builds are slower, so selected native crash tests use the same 10s
-# timeout the native daemon used before it respected the SDK shutdown timeout.
-SANITIZER_ARGS = ["shutdown-timeout", "10000"] if is_asan or is_tsan else []
-
 # A stall costs one 1s send timeout, and later updates only try a nonblocking write.
 STALL_UPDATES_TIMEOUT = 30 if is_asan or is_tsan or is_kcov else 5
 # A sanitizer crash handler alone may wait 30s for the daemon.
@@ -343,7 +339,7 @@ def test_native_stack_overflow(cmake, httpserver, stack_size):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "stdout", "stack-overflow"] + SANITIZER_ARGS,
+            ["log", "stdout", "stack-overflow"],
             env=dict(env, SENTRY_DSN=make_dsn(httpserver)),
         )
     assert waiting.result
@@ -800,7 +796,7 @@ def test_native_multiple_crashes(cmake, httpserver):
             run_crash(
                 tmp_path,
                 "sentry_test_integration",
-                ["log", "stdout", "crash"] + SANITIZER_ARGS,
+                ["log", "stdout", "crash"],
                 env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
             )
     assert waiting.result
@@ -857,7 +853,7 @@ def test_native_multithreaded_crash(cmake, httpserver):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "stdout", "crash"] + SANITIZER_ARGS,
+            ["log", "stdout", "crash"],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
         )
     assert waiting.result
@@ -877,7 +873,7 @@ def test_native_noncrashing_thread_unwind(cmake, httpserver):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "crash"] + SANITIZER_ARGS,
+            ["log", "crash"],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
         )
     assert waiting.result
@@ -1822,7 +1818,7 @@ def test_native_replay_envelope(cmake, httpserver):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "stdout", "replay-context", "crash"] + SANITIZER_ARGS,
+            ["log", "stdout", "replay-context", "crash"],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
             wait_for_daemon=True,
         )
@@ -1853,7 +1849,7 @@ def test_native_replay_orphan_not_flushed(cmake, httpserver):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "stdout", "crash"] + SANITIZER_ARGS,
+            ["log", "stdout", "crash"],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
             wait_for_daemon=True,
         )
@@ -1893,7 +1889,7 @@ def test_native_reinstall(cmake, httpserver, crash_arg):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "attachment", "reinstall", crash_arg, *SANITIZER_ARGS],
+            ["log", "attachment", "reinstall", crash_arg],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
         )
     assert waiting.result
@@ -2028,7 +2024,7 @@ def test_native_http_retry(cmake, httpserver, unreachable_dsn, cache_args):
     run_crash(
         tmp_path,
         "sentry_test_integration",
-        ["log", "http-retry", "crash", *cache_args, *SANITIZER_ARGS],
+        ["log", "http-retry", "crash", *cache_args],
         env=dict(os.environ, SENTRY_DSN=unreachable_dsn),
         wait_for_daemon=True,
     )
@@ -2096,8 +2092,7 @@ def test_native_symbolication(cmake, httpserver, crash_mode, symbolize):
                 "capture-log",
                 "flush",
                 "crash",
-            ]
-            + SANITIZER_ARGS,
+            ],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
         )
     assert waiting.result
