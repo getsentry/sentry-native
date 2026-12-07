@@ -86,6 +86,17 @@ class Program
             {
             }
         }
+        else if (args.Contains("divide-by-zero"))
+        {
+            try
+            {
+                Console.WriteLine("divide by zero from managed code");
+                var c = 1 / int.Parse("0");
+            }
+            catch (DivideByZeroException)
+            {
+            }
+        }
         else if (args.Contains("unhandled-managed-exception"))
         {
             Console.WriteLine("dereference a NULL object from managed code (unhandled)");
