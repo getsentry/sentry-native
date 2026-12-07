@@ -340,7 +340,7 @@ sentry__winrwlock_free(sentry_rwlock_t *rwlock)
 #    define sentry__thread_init(ThreadId) *ThreadId = INVALID_HANDLE_VALUE
 #    define sentry__thread_spawn(ThreadId, Func, Data)                         \
         (*ThreadId = CreateThread(NULL, 0, Func, Data, 0, NULL),               \
-            *ThreadId == INVALID_HANDLE_VALUE ? 1 : 0)
+            *ThreadId ? 0 : (*ThreadId = INVALID_HANDLE_VALUE, 1))
 #    define sentry__thread_join(ThreadId)                                      \
         WaitForSingleObject(ThreadId, INFINITE)
 #    define sentry__thread_detach(ThreadId) (void)ThreadId
