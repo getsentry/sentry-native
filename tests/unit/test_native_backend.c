@@ -77,6 +77,7 @@ count_crashed_last_run(const sentry_envelope_t *envelope, void *user_data)
 #if defined(SENTRY_PLATFORM_LINUX)
 #    include <fcntl.h>
 #    include <linux/sockios.h>
+#    include <setjmp.h>
 #    include <stdlib.h>
 #    include <sys/ioctl.h>
 #    include <sys/stat.h>
@@ -2139,5 +2140,101 @@ SENTRY_TEST(crash_handler_wer_claimed)
 
     sentry__crash_handler_shutdown();
     sentry__crash_ipc_free(ipc);
+#endif
+}
+
+#if defined(SENTRY_BACKEND_NATIVE) && defined(SENTRY_PLATFORM_LINUX)
+static sigjmp_buf g_chained_jmp;
+
+static void
+jumping_signal_handler(int signum)
+{
+    (void)signum;
+    siglongjmp(g_chained_jmp, 1);
+}
+#endif
+
+SENTRY_TEST(crash_handler_chained_jump)
+{
+#if !defined(SENTRY_BACKEND_NATIVE) || !defined(SENTRY_PLATFORM_LINUX)
+    SKIP_TEST();
+#else
+    // TSan stays in its signal state after a siglongjmp from a nested handler
+    const char *analyzer = getenv("RUN_ANALYZER");
+    if (analyzer && strstr(analyzer, "tsan")) {
+        SKIP_TEST();
+    }
+    // fork() keeps the crash handlers out of the test process
+    pid_t child = fork();
+    TEST_ASSERT(child >= 0);
+    if (child == 0) {
+        size_t sent = 0;
+        SENTRY_TEST_OPTIONS_NEW(options);
+        sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+        sentry_options_set_backend(options, NULL);
+        sentry_options_set_sample_rate(options, 0.0);
+        sentry_transport_t *transport
+            = sentry_transport_new(count_sent_envelopes);
+        sentry_transport_set_state(transport, &sent);
+        sentry_options_set_transport(options, transport);
+        sentry_init(options);
+
+        // like CoreCLR, which resumes at the catch of a managed exception
+        signal(SIGFPE, jumping_signal_handler);
+        sentry__crash_handler_init(
+            new_test_ipc(), SENTRY_HANDLER_STRATEGY_CHAIN_AT_START, NULL);
+        if (!sigsetjmp(g_chained_jmp, 1)) {
+            raise(SIGFPE);
+        }
+
+        // sampling still applies, as the crash handler was never entered
+        sentry_capture_event(
+            sentry_value_new_message_event(SENTRY_LEVEL_INFO, NULL, "foo"));
+        sentry_close();
+        _exit((int)sent);
+    }
+    int status = 0;
+    TEST_CHECK_INT_EQUAL(waitpid(child, &status, 0), child);
+    TEST_CHECK(WIFEXITED(status));
+    TEST_CHECK_INT_EQUAL(WEXITSTATUS(status), 0);
+#endif
+}
+
+#if defined(SENTRY_BACKEND_NATIVE) && defined(SENTRY_PLATFORM_LINUX)
+static volatile sig_atomic_t g_chained_count = 0;
+
+static void
+counting_signal_handler(int signum)
+{
+    (void)signum;
+    g_chained_count++;
+}
+#endif
+
+SENTRY_TEST(crash_handler_chained_sigtrap)
+{
+#if !defined(SENTRY_BACKEND_NATIVE) || !defined(SENTRY_PLATFORM_LINUX)
+    SKIP_TEST();
+#else
+    // kcov traces with ptrace and consumes every SIGTRAP
+    const char *analyzer = getenv("RUN_ANALYZER");
+    if (analyzer && strstr(analyzer, "kcov")) {
+        SKIP_TEST();
+    }
+    // fork() keeps the crash handlers out of the test process
+    pid_t child = fork();
+    TEST_ASSERT(child >= 0);
+    if (child == 0) {
+        // like a debugger, which resumes after a breakpoint or a single-step
+        signal(SIGTRAP, counting_signal_handler);
+        sentry__crash_handler_init(
+            new_test_ipc(), SENTRY_HANDLER_STRATEGY_CHAIN_AT_START, NULL);
+        raise(SIGTRAP);
+        _exit(g_chained_count);
+    }
+    int status = 0;
+    TEST_CHECK_INT_EQUAL(waitpid(child, &status, 0), child);
+    TEST_CHECK(WIFEXITED(status));
+    TEST_CHECK_INT_EQUAL(WEXITSTATUS(status), 1);
 #endif
 }

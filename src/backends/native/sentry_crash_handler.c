@@ -175,6 +175,35 @@ invoke_previous_signal_handler(int signum, siginfo_t *info, void *context)
     return false;
 }
 
+#    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+static void crash_signal_handler(int signum, siginfo_t *info, void *context);
+
+/**
+ * Whether the previous handler handled a trap. Handlers that decline it reset
+ * it to SIG_DFL, like debuggerd, or to their own predecessor, like Breakpad,
+ * while debuggers resume a handled trap without changing the instruction or
+ * stack pointer.
+ */
+static bool
+is_trap_handled(void)
+{
+    for (size_t i = 0; i < g_crash_signal_count; i++) {
+        if (g_crash_signals[i] == SIGTRAP) {
+            const struct sigaction *previous = &g_previous_handlers[i];
+            if (previous->sa_handler == SIG_DFL
+                || previous->sa_handler == SIG_IGN) {
+                return false;
+            }
+            break;
+        }
+    }
+    struct sigaction current;
+    return sigaction(SIGTRAP, NULL, &current) == 0
+        && (current.sa_flags & SA_SIGINFO)
+        && current.sa_sigaction == crash_signal_handler;
+}
+#    endif
+
 /**
  * Get current thread ID (signal-safe)
  */
@@ -418,7 +447,6 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
     if (g_crash_callback) {
         g_crash_callback();
     }
-    sentry__enter_crash_handler();
     ucontext_t *uctx = (ucontext_t *)context;
     bool chain_at_start
         = g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START;
@@ -441,15 +469,17 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
             // pointer, it converted the signal into a runtime-level exception
             // and transferred execution away from the faulting instruction. In
             // that case this was not a native crash for Sentry to capture.
-            if (ip != sentry__ucontext_get_ip(uctx)
+            // Debuggers resume a handled SIGTRAP without changing either.
+            if ((signum == SIGTRAP && is_trap_handled())
+                || ip != sentry__ucontext_get_ip(uctx)
                 || sp != sentry__ucontext_get_sp(uctx)) {
-                sentry__exit_crash_handler();
                 return;
             }
         }
     }
 #    endif
 
+    sentry__enter_crash_handler();
     sentry_crash_ipc_t *ipc = g_crash_ipc;
     if (!uctx || !ipc || !ipc->shmem) {
         // No context or IPC available, forward to the previous handler
