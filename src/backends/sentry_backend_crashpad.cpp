@@ -1452,7 +1452,14 @@ sentry__backend_new(void)
         return nullptr;
     }
 
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 28182) // a null result skips initialization
+#endif
     auto *data = new (std::nothrow) crashpad_state_t {};
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#endif
     if (!data) {
         sentry_free(backend);
         return nullptr;
