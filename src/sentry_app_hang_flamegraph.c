@@ -208,12 +208,9 @@ sentry__app_hang_flamegraph_add_sample(
     uint32_t parent = NONE;
     // Outermost frame first: the tree grows from the thread's entry point.
     for (size_t i = count; i-- > 0;) {
-        uint64_t addr = (uint64_t)(uintptr_t)ips[i];
+        const uint64_t addr = (uint64_t)(uintptr_t)ips[i];
         if (addr == 0) {
             continue;
-        }
-        if (i > 0) {
-            addr -= 1;
         }
         const uint32_t node = child_for(fg, parent, addr);
         if (node == NONE) {

@@ -126,10 +126,10 @@ SENTRY_TEST(app_hang_flamegraph_merges_samples)
         = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
     check_valid(graph);
     TEST_CHECK_INT_EQUAL(sentry_value_get_length(roots(graph)), 1);
-    sentry_value_t main_node = find_node(graph, roots(graph), "0x3000");
+    sentry_value_t main_node = find_node(graph, roots(graph), "0x3001");
     TEST_CHECK_INT_EQUAL(node_count(main_node), 3);
     sentry_value_t run = find_node(
-        graph, sentry_value_get_by_key(main_node, "children"), "0x2000");
+        graph, sentry_value_get_by_key(main_node, "children"), "0x2001");
     TEST_CHECK_INT_EQUAL(node_count(run), 3);
     sentry_value_t leaves = sentry_value_get_by_key(run, "children");
     TEST_CHECK_INT_EQUAL(sentry_value_get_length(leaves), 2);
@@ -149,8 +149,7 @@ SENTRY_TEST(app_hang_flamegraph_recursion)
     void *ips[] = { IP(0x1001), IP(0x1001), IP(0x1001) };
     sentry__app_hang_flamegraph_add_sample(fg, ips, 3);
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_node_count(fg), 3);
-    // The innermost address is not adjusted, the callers are.
-    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_frame_count(fg), 2);
+    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_frame_count(fg), 1);
 
     sentry_value_t graph
         = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
@@ -159,7 +158,7 @@ SENTRY_TEST(app_hang_flamegraph_recursion)
     sentry__app_hang_flamegraph_free(fg);
 }
 
-SENTRY_TEST(app_hang_flamegraph_adjusts_caller_addresses)
+SENTRY_TEST(app_hang_flamegraph_keeps_raw_addresses)
 {
     sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
     TEST_ASSERT(!!fg);
@@ -174,7 +173,8 @@ SENTRY_TEST(app_hang_flamegraph_adjusts_caller_addresses)
     TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 2);
     sentry_value_t root
         = node_at(graph, sentry_value_get_by_index(roots(graph), 0));
-    TEST_CHECK_STRING_EQUAL(node_addr(graph, root), "0x1fff");
+    // Return addresses are not adjusted: Relay does that.
+    TEST_CHECK_STRING_EQUAL(node_addr(graph, root), "0x2000");
     sentry_value_t leaf = node_at(graph,
         sentry_value_get_by_index(
             sentry_value_get_by_key(root, "children"), 0));
@@ -207,7 +207,7 @@ SENTRY_TEST(app_hang_flamegraph_truncates_at_node_limit)
         = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
     check_valid(graph);
     TEST_CHECK_INT_EQUAL(
-        node_count(find_node(graph, roots(graph), "0x3000")), 2);
+        node_count(find_node(graph, roots(graph), "0x3001")), 2);
     sentry_value_decref(graph);
     sentry__app_hang_flamegraph_free(fg);
 }
@@ -285,7 +285,7 @@ SENTRY_TEST(app_hang_flamegraph_json_shape)
     TEST_CHECK_INT_EQUAL(len, strlen(json));
     TEST_CHECK_STRING_EQUAL(json,
         "{\"version\":\"1\",\"platform\":\"native\","
-        "\"frames\":[{\"instruction_addr\":\"0x2000\"},"
+        "\"frames\":[{\"instruction_addr\":\"0x2001\"},"
         "{\"instruction_addr\":\"0x1000\"}],"
         "\"nodes\":[{\"frame_id\":0,\"sample_count\":1,\"children\":[1]},"
         "{\"frame_id\":1,\"sample_count\":1}],"
@@ -344,15 +344,15 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
             TEST_CHECK_STRING_EQUAL(package, "/lib/x86_64-linux-gnu/libc.so.6");
             TEST_CHECK(!sentry_value_is_true(in_app));
             TEST_CHECK(!sentry_value_is_null(in_app));
-        } else if (strcmp(addr, "0x10010") == 0) {
+        } else if (strcmp(addr, "0x10011") == 0) {
             TEST_CHECK_STRING_EQUAL(package, "/opt/game/MyGame");
             TEST_CHECK(sentry_value_is_true(in_app));
-        } else if (strcmp(addr, "0x30010") == 0) {
+        } else if (strcmp(addr, "0x30011") == 0) {
             TEST_CHECK_STRING_EQUAL(package, "C:\\Games\\mygame-launcher.exe");
             TEST_CHECK(sentry_value_is_true(in_app));
         } else {
             // Outside every module: no package, no in_app.
-            TEST_CHECK_STRING_EQUAL(addr, "0x90010");
+            TEST_CHECK_STRING_EQUAL(addr, "0x90011");
             TEST_CHECK(sentry_value_is_null(
                 sentry_value_get_by_key(frame, "package")));
             TEST_CHECK(sentry_value_is_null(in_app));
