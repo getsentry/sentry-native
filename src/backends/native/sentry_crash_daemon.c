@@ -3058,6 +3058,10 @@ extract_pdb_info_from_process(HANDLE hProcess, uint64_t module_base,
     return false;
 }
 
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6262) // fits the default 1 MB stack
+#    endif
 /**
  * Capture modules from the crashed process for debug_meta on Windows
  */
@@ -3124,6 +3128,9 @@ capture_modules_from_process(sentry_crash_context_t *ctx)
     SENTRY_DEBUGF("Captured %u modules from process %d", ctx->module_count,
         ctx->crashed_pid);
 }
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
 
 /**
  * Check if thread ID already exists in the threads array
