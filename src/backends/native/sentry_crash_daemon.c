@@ -2826,7 +2826,7 @@ walk_stack_with_dbghelp(HANDLE hProcess, DWORD crashed_tid,
 
     const size_t sym_info_size
         = sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(WCHAR);
-    SYMBOL_INFOW *sym_info = crash_ctx->symbolize_stacktraces
+    SYMBOL_INFOW *sym_info = crash_ctx && crash_ctx->symbolize_stacktraces
         ? (SYMBOL_INFOW *)sentry_malloc(sym_info_size)
         : NULL;
 
