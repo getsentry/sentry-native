@@ -33,6 +33,7 @@ from .conditions import (
     is_qemu_user,
 )
 from .proxy import (
+    closed_port,
     setup_proxy_env_vars,
     cleanup_proxy_env_vars,
     start_proxy,
@@ -281,19 +282,20 @@ def test_crashpad_crash_proxy_env_port_incorrect(cmake, httpserver):
         env, proxy_process, tmp_path, port = _setup_crashpad_proxy_test(
             cmake, httpserver, "http-proxy"
         )
-        setup_proxy_env_vars(port=port + 1)
-        env["http_proxy"] = f"http://127.0.0.1:{port + 1}"
-        env["https_proxy"] = f"http://127.0.0.1:{port + 1}"
+        with closed_port() as refused_port:
+            setup_proxy_env_vars(port=refused_port)
+            env["http_proxy"] = f"http://127.0.0.1:{refused_port}"
+            env["https_proxy"] = f"http://127.0.0.1:{refused_port}"
 
-        with pytest.raises(AssertionError):
-            with httpserver.wait(timeout=10):
-                run(
-                    tmp_path,
-                    "sentry_test_integration",
-                    ["log", "crash"],
-                    expect_failure=True,
-                    env=env,
-                )
+            with pytest.raises(AssertionError):
+                with httpserver.wait(timeout=10):
+                    run(
+                        tmp_path,
+                        "sentry_test_integration",
+                        ["log", "crash"],
+                        expect_failure=True,
+                        env=env,
+                    )
     finally:
         cleanup_proxy_env_vars()
         proxy_test_finally(0, httpserver, proxy_process)

@@ -69,16 +69,16 @@ def test_proxy_from_env_port_incorrect(cmake, httpserver):
         env, proxy_process, tmp_path, port = _setup_http_proxy_test(
             cmake, httpserver, "http-proxy"
         )
-        # Set env vars with a wrong port (offset by 1 from the actual proxy port)
-        env["http_proxy"] = f"http://127.0.0.1:{port + 1}"
-        env["https_proxy"] = f"http://127.0.0.1:{port + 1}"
+        with closed_port() as refused_port:
+            env["http_proxy"] = f"http://127.0.0.1:{refused_port}"
+            env["https_proxy"] = f"http://127.0.0.1:{refused_port}"
 
-        run(
-            tmp_path,
-            "sentry_test_integration",
-            ["log", "capture-event"],
-            env=env,
-        )
+            run(
+                tmp_path,
+                "sentry_test_integration",
+                ["log", "capture-event"],
+                env=env,
+            )
 
     finally:
         proxy_test_finally(0, httpserver, proxy_process)
