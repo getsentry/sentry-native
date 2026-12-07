@@ -5087,9 +5087,17 @@ sentry__crash_daemon_main(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
         // Open /dev/null for std streams
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) {
+#    if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+// dup2() accepts the closed standard streams as targets
+#        pragma GCC diagnostic push
+#        pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
+#    endif
             dup2(devnull, STDIN_FILENO);
             dup2(devnull, STDOUT_FILENO);
             dup2(devnull, STDERR_FILENO);
+#    if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+#        pragma GCC diagnostic pop
+#    endif
             if (devnull > STDERR_FILENO) {
                 close(devnull);
             }
