@@ -304,12 +304,13 @@ sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
     }
 }
 
-static void
+// Returns false when nothing was sampled, so nothing was sent.
+static bool
 send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
 {
     if (sentry__app_hang_flamegraph_sample_count(g_flamegraph) == 0) {
         SENTRY_DEBUG("app-hang: no frames sampled, skipping event");
-        return;
+        return false;
     }
     sentry_value_t modules = sentry_get_modules_list();
     size_t len = 0;
@@ -323,9 +324,27 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
         sentry__app_hang_flamegraph_is_truncated(g_flamegraph) ? " (truncated)"
                                                                : "");
 
-    // With a flamegraph, Sentry picks the event's stack trace from it.
-    // Without one, the first sample is the stack trace, as without sampling.
-    sentry_value_t event = json
+    sentry_hint_t *hint = NULL;
+    bool attached = false;
+    if (json) {
+        sentry_value_t attachment
+            = sentry_attachment_from_bytes(json, len, "flamegraph.json");
+        sentry_free(json);
+        if (!sentry_value_is_null(attachment)) {
+            sentry_attachment_set_type(
+                attachment, SENTRY_ATTACHMENT_TYPE_FLAMEGRAPH);
+            hint = sentry_hint_new();
+            // Consumes the attachment, also on failure.
+            const sentry_uuid_t id
+                = sentry_hint_add_attachment(hint, attachment);
+            attached = !sentry_uuid_is_nil(&id);
+        }
+    }
+
+    // Sentry picks the event's stack trace from the flamegraph, so the event
+    // goes without frames only when the flamegraph is attached. Otherwise the
+    // first sample is the stack trace, as without sampling.
+    sentry_value_t event = attached
         ? sentry__app_hang_make_event(NULL, 0, hang_time_ms)
         : sentry__app_hang_make_event(g_first_ips, g_first_count, hang_time_ms);
 #        if SENTRY_HAS_THREAD_LIST
@@ -333,20 +352,15 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
         add_all_threads(event, tid);
     }
 #        endif
-    sentry_hint_t *hint = NULL;
-    if (json) {
-        sentry_value_t attachment
-            = sentry_attachment_from_bytes(json, len, "flamegraph.json");
-        sentry_free(json);
-        sentry_attachment_set_type(
-            attachment, SENTRY_ATTACHMENT_TYPE_FLAMEGRAPH);
-        hint = sentry_hint_new();
-        sentry_hint_add_attachment(hint, attachment);
-    }
     sentry__capture_event(event, NULL, hint);
+    return true;
 }
 
-static void
+// Returns whether this hang is done with: reported, ended, or paused. A hang
+// that reached the maximum sampling duration without a single sample (e.g. a
+// thread in uninterruptible sleep) is not, so it is sampled again, as a failed
+// snapshot is retried without flamegraphs.
+static bool
 sample_and_report(sentry_app_hang_latch_t latch)
 {
     const uint64_t hb = latch.last_heartbeat_ms;
@@ -365,9 +379,8 @@ sample_and_report(sentry_app_hang_latch_t latch)
     }
     case SAMPLING_LIMIT_REACHED:
         // Reported now, so a hang that never ends is reported too.
-        send_sampled_hang(latch.target_tid,
+        return send_sampled_hang(latch.target_tid,
             sentry__monotonic_time() - latch.last_heartbeat_ms);
-        break;
     case SAMPLING_PAUSED:
         SENTRY_DEBUG("app-hang: paused while sampling, dropping samples");
         break;
@@ -375,6 +388,7 @@ sample_and_report(sentry_app_hang_latch_t latch)
         // Closing or crashing: the samples are lost, as a snapshot would be.
         break;
     }
+    return true;
 }
 
 static void
@@ -461,9 +475,9 @@ worker(void *arg)
         if (g_sampling) {
             if (sentry__app_hang_should_capture(latch.last_heartbeat_ms, now,
                     g_threshold_ms, last_fired_hb)) {
-                sample_and_report(latch);
-                // One sampling run per hang, however it ended.
-                last_fired_hb = latch.last_heartbeat_ms;
+                if (sample_and_report(latch)) {
+                    last_fired_hb = latch.last_heartbeat_ms;
+                }
             }
             continue;
         }

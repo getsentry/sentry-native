@@ -621,13 +621,50 @@ SENTRY_TEST(app_hang_flamegraph_pause_drops_samples)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 50, 10000, fake_stackwalk);
+    // Without the pause, this hang would be reported after 100 ms of sampling.
+    init_with_flamegraphs(&result, 50, 100, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
     sleep_ms(30);
     sentry_app_hang_pause();
-    sleep_ms(200);
+    sleep_ms(400);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
+static long g_failing_stackwalks;
+
+// Fails a number of times, as for a thread in uninterruptible sleep, then
+// answers.
+static size_t
+failing_then_fake_stackwalk(uint64_t tid, void **ips, size_t max)
+{
+    if (sentry__atomic_fetch_and_add(&g_failing_stackwalks, -1) > 0) {
+        return 0;
+    }
+    return fake_stackwalk(tid, ips, max);
+}
+
+SENTRY_TEST(app_hang_flamegraph_retries_without_samples)
+{
+#if !SENTRY_APP_HANG_CAN_SAMPLE
+    SKIP_TEST();
+#endif
+    // The first sampling run (100 ms, a sample every 10 ms) gets nothing. The
+    // hang is not given up on: the next run samples it and reports it.
+    sentry__atomic_store(&g_failing_stackwalks, 15);
+    flamegraph_result_t result;
+    init_with_flamegraphs(&result, 50, 100, failing_then_fake_stackwalk);
+
+    sentry_app_hang_heartbeat();
+    wait_for_event(&result, 5000, false);
+
+    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 1);
+    TEST_CHECK(result.has_flamegraph);
+    TEST_CHECK(result.flamegraph_samples >= 1);
+    TEST_CHECK(result.hang_ms >= 100);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
