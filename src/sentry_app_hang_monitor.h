@@ -35,6 +35,24 @@ struct sentry_options_s;
 #define SENTRY_APP_HANG_HUNG_THREAD_TIMEOUT_MS 1000
 #define SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS 100
 
+// Platforms where the watchdog samples the hung thread for a flamegraph
+// (`sentry_options_set_enable_app_hang_flamegraphs`). Elsewhere it takes one
+// snapshot, as without flamegraphs. macOS and Windows follow once their
+// unwinders are verified not to take locks the suspended thread may hold.
+#if defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID)
+#    define SENTRY_APP_HANG_CAN_SAMPLE 1
+#else
+#    define SENTRY_APP_HANG_CAN_SAMPLE 0
+#endif
+
+// Sampling limits. A sample waits for the hung thread at most a fraction of the
+// interval: measured answers take well under 3 ms on Linux.
+#define SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS 10
+#define SENTRY_APP_HANG_SAMPLE_TIMEOUT_MS 25
+// Sentry skips flamegraphs with more nodes than this (after inline frames are
+// expanded), so a tree never reserves more.
+#define SENTRY_APP_HANG_MAX_FLAMEGRAPH_NODES 100000
+
 int sentry__app_hang_monitor_start(const struct sentry_options_s *options);
 void sentry__app_hang_monitor_stop(void);
 

@@ -3458,6 +3458,83 @@ SENTRY_EXPERIMENTAL_API sentry_thread_stackwalk_mode_t
 sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts);
 
 /**
+ * Enables or disables flamegraphs for app hangs.
+ *
+ * Without flamegraphs, an app-hang event holds one stack trace of the hung
+ * thread, taken when the hang reaches `app_hang_timeout`. With flamegraphs, the
+ * watchdog samples the hung thread's stack repeatedly, from the sampling
+ * threshold until the hang ends or the maximum sampling duration is reached,
+ * and attaches the merged samples to the event as `flamegraph.json` (attachment
+ * type `event.flamegraph`). Sentry picks the event's stack trace from it and
+ * shows it as a flamegraph. Hangs shorter than `app_hang_timeout` are sampled
+ * but not reported.
+ *
+ * On Linux, each sample interrupts the hung thread with a signal, so a
+ * blocking call such as `nanosleep` or `poll` in that thread may return early
+ * with `EINTR`.
+ *
+ * Supported on Linux. On other platforms the option has no effect yet and a
+ * warning is logged. Disabled by default. Only has an effect if app-hang
+ * detection is enabled via `sentry_options_set_enable_app_hang_tracking`.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_set_enable_app_hang_flamegraphs(
+    sentry_options_t *opts, int enable);
+SENTRY_EXPERIMENTAL_API int sentry_options_get_enable_app_hang_flamegraphs(
+    const sentry_options_t *opts);
+
+/**
+ * Sets how long (in milliseconds) the watched thread must go without a
+ * heartbeat before the watchdog starts sampling it. Defaults to 250 ms.
+ *
+ * Sampling starts before `app_hang_timeout` is reached, so the flamegraph
+ * covers the start of the hang. Hangs that end before `app_hang_timeout` are
+ * dropped with their samples.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_sampling_threshold(
+    sentry_options_t *opts, uint64_t threshold_ms);
+SENTRY_EXPERIMENTAL_API uint64_t sentry_options_get_app_hang_sampling_threshold(
+    const sentry_options_t *opts);
+
+/**
+ * Sets the time (in milliseconds) between two samples of the hung thread.
+ * Defaults to 50 ms. Values below 10 ms are clamped up to it (with a warning).
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_sampling_interval(
+    sentry_options_t *opts, uint64_t interval_ms);
+SENTRY_EXPERIMENTAL_API uint64_t sentry_options_get_app_hang_sampling_interval(
+    const sentry_options_t *opts);
+
+/**
+ * Sets how long (in milliseconds) the watchdog samples a hang, counted from
+ * the first sample. Defaults to 10000 ms. A hang that lasts longer is reported
+ * when this duration is reached, with the samples taken so far.
+ *
+ * Together with the interval, this bounds the memory reserved for the
+ * flamegraph when the SDK starts.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_max_sampling_duration(
+    sentry_options_t *opts, uint64_t duration_ms);
+SENTRY_EXPERIMENTAL_API uint64_t
+sentry_options_get_app_hang_max_sampling_duration(const sentry_options_t *opts);
+
+/**
+ * Adds a prefix of module (binary) file names that belong to the app, such as
+ * a game library. Frames in matching modules are marked as in-app, which
+ * Sentry uses to pick and color the relevant frames. Matching ignores case and
+ * uses only the file name, not the directory.
+ *
+ * The main executable is always in-app, as in the Cocoa SDK; prefixes added
+ * here mark more modules.
+ *
+ * Currently applies to app-hang flamegraphs. Stack trace rules configured in
+ * Sentry still take precedence for the event's stack trace.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_add_in_app_include(
+    sentry_options_t *opts, const char *prefix);
+SENTRY_EXPERIMENTAL_API void sentry_options_add_in_app_include_n(
+    sentry_options_t *opts, const char *prefix, size_t prefix_len);
+
+/**
  * Records a heartbeat from the calling thread.
  *
  * The first call latches the calling thread as the monitored thread.
@@ -3754,6 +3831,7 @@ SENTRY_API sentry_uuid_t sentry_scope_attach_bytesw_n(sentry_scope_t *scope,
 #define SENTRY_ATTACHMENT_TYPE_GENERIC "event.attachment"
 #define SENTRY_ATTACHMENT_TYPE_MINIDUMP "event.minidump"
 #define SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY "event.view_hierarchy"
+#define SENTRY_ATTACHMENT_TYPE_FLAMEGRAPH "event.flamegraph"
 
 /**
  * Sets the attachment type.

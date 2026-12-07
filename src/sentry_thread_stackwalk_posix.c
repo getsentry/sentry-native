@@ -218,12 +218,16 @@ deadline_after(uint64_t timeout_ms)
     return ts;
 }
 
-// A signal from an earlier sample is still pending on a thread that blocks the
-// signal or does not run. Waiting for it again would only use up the timeout
-// and queue one more signal. `SigBlk` cannot be used instead: tools such as
-// valgrind block all signals of every thread in the kernel.
+// Whether the thread cannot answer a sample now, so signaling it would only
+// use up the timeout:
+// - A signal from an earlier sample is still pending on a thread that blocks
+//   the signal or does not run. Waiting for it again would also queue one more
+//   signal. `SigBlk` cannot be used instead: tools such as valgrind block all
+//   signals of every thread in the kernel.
+// - The thread is in uninterruptible sleep (state D, e.g. waiting for disk
+//   I/O): the signal is only delivered when the wait ends.
 static bool
-is_signal_pending(uint64_t tid)
+cannot_answer(uint64_t tid)
 {
     // Reads with open/read and a stack buffer: this runs before every sample,
     // and stdio would allocate.
@@ -241,6 +245,16 @@ is_signal_pending(uint64_t tid)
         return false;
     }
     status[len] = '\0';
+    const char *state = strstr(status, "State:");
+    if (state) {
+        state += sizeof("State:") - 1;
+        while (*state == ' ' || *state == '\t') {
+            state++;
+        }
+        if (*state == 'D') {
+            return true;
+        }
+    }
     const char *sig_pnd = strstr(status, "SigPnd:");
     if (!sig_pnd) {
         return false;
@@ -289,7 +303,7 @@ size_t
 sentry__thread_stackwalk(
     uint64_t target_tid, void **ips, size_t max, uint64_t timeout_ms)
 {
-    if (!ensure_installed() || is_signal_pending(target_tid)) {
+    if (!ensure_installed() || cannot_answer(target_tid)) {
         return 0;
     }
     sample_slot_t *slot = acquire_slot();

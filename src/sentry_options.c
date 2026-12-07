@@ -132,6 +132,11 @@ sentry_options_new(void)
     opts->enable_app_hang_tracking = false;
     opts->app_hang_timeout = 5000;
     opts->app_hang_thread_stackwalk_mode = SENTRY_THREAD_STACKWALK_MODE_SINGLE;
+    opts->enable_app_hang_flamegraphs = false;
+    opts->app_hang_sampling_threshold = 250;
+    opts->app_hang_sampling_interval = 50;
+    opts->app_hang_max_sampling_duration = 10000;
+    opts->in_app_includes = sentry_value_new_null();
     opts->http_retry = false;
     opts->send_client_reports = true;
     opts->enable_large_attachments = false;
@@ -196,6 +201,7 @@ sentry_options_free(sentry_options_t *opts)
     sentry_transport_free(opts->transport);
     sentry__backend_free(opts->backend);
     sentry_value_decref(opts->attachments);
+    sentry_value_decref(opts->in_app_includes);
     sentry__run_free(opts->run);
     for (size_t i = 0; i < opts->num_integrations; i++) {
         free_integration(opts->integrations[i]);
@@ -1104,6 +1110,85 @@ sentry_thread_stackwalk_mode_t
 sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts)
 {
     return (sentry_thread_stackwalk_mode_t)opts->app_hang_thread_stackwalk_mode;
+}
+
+void
+sentry_options_set_enable_app_hang_flamegraphs(
+    sentry_options_t *opts, int enable)
+{
+    opts->enable_app_hang_flamegraphs = !!enable;
+}
+
+int
+sentry_options_get_enable_app_hang_flamegraphs(const sentry_options_t *opts)
+{
+    return opts->enable_app_hang_flamegraphs;
+}
+
+void
+sentry_options_set_app_hang_sampling_threshold(
+    sentry_options_t *opts, uint64_t threshold_ms)
+{
+    opts->app_hang_sampling_threshold = threshold_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_sampling_threshold(const sentry_options_t *opts)
+{
+    return opts->app_hang_sampling_threshold;
+}
+
+void
+sentry_options_set_app_hang_sampling_interval(
+    sentry_options_t *opts, uint64_t interval_ms)
+{
+    if (interval_ms < SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS) {
+        SENTRY_WARNF("app-hang: sampling interval of %" PRIu64
+                     "ms is below the minimum of %dms, clamping",
+            interval_ms, SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS);
+        interval_ms = SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS;
+    }
+    opts->app_hang_sampling_interval = interval_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_sampling_interval(const sentry_options_t *opts)
+{
+    return opts->app_hang_sampling_interval;
+}
+
+void
+sentry_options_set_app_hang_max_sampling_duration(
+    sentry_options_t *opts, uint64_t duration_ms)
+{
+    opts->app_hang_max_sampling_duration = duration_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_max_sampling_duration(const sentry_options_t *opts)
+{
+    return opts->app_hang_max_sampling_duration;
+}
+
+void
+sentry_options_add_in_app_include(sentry_options_t *opts, const char *prefix)
+{
+    sentry_options_add_in_app_include_n(
+        opts, prefix, sentry__guarded_strlen(prefix));
+}
+
+void
+sentry_options_add_in_app_include_n(
+    sentry_options_t *opts, const char *prefix, size_t prefix_len)
+{
+    if (!prefix || prefix_len == 0) {
+        return;
+    }
+    if (sentry_value_is_null(opts->in_app_includes)) {
+        opts->in_app_includes = sentry_value_new_list();
+    }
+    sentry_value_append(
+        opts->in_app_includes, sentry_value_new_string_n(prefix, prefix_len));
 }
 
 void
