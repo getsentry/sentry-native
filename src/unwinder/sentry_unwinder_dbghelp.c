@@ -60,6 +60,10 @@ sentry__unwind_stack_dbghelp(
         } else {
             return 0;
         }
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6320) // guards against corrupt frames
+#    endif
         while (size < max_frames) {
             DWORD64 control_pc = *ip;
 #    if defined(_M_ARM64)
@@ -122,6 +126,9 @@ sentry__unwind_stack_dbghelp(
             }
             ptrs[size++] = (void *)(uintptr_t)*ip;
         }
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
         return size;
     }
 #endif
