@@ -13,6 +13,7 @@ add_executable(sentry_test_unit
 	sentry_testsupport.h
 	test_batcher.c
 	test_app_hang.c
+	test_app_hang_flamegraph.c
 	test_attachments.c
 	test_basic.c
 	test_cache.c
