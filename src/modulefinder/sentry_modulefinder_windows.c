@@ -167,8 +167,7 @@ load_modules(void)
             HMODULE module_handle = NULL;
             if (GetModuleFileNameExW(GetCurrentProcess(), module.hModule,
                     module_filename_w, MAX_PATH_BUFFER_SIZE)) {
-                // pin by address since some module paths (e.g. hotpatches)
-                // are NT paths that LoadLibraryExW cannot open
+                // hold a reference during extract_pdb_info()
                 GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                     (LPCWSTR)module.hModule, &module_handle);
             } else {
