@@ -1335,24 +1335,6 @@ native_scope_on_crash(const sentry_ucontext_t *UNUSED(uctx),
     sentry_value_set_by_key(event, "callback", sentry_value_new_bool(true));
     return event;
 }
-
-// the native ready signal precedes transport startup
-static void
-wait_for_main_loop(const sentry_options_t *options)
-{
-    sentry_path_t *log_path
-        = sentry__path_join_str(options->run->run_path, "sentry-daemon.log");
-    uint64_t deadline = sentry__monotonic_time() + 30000;
-    bool started = false;
-    while (!started && sentry__monotonic_time() < deadline) {
-        char *log = sentry__path_read_to_buffer(log_path, NULL);
-        started = log && strstr(log, "Entering main loop");
-        sentry_free(log);
-        sleep_ms(1);
-    }
-    sentry__path_free(log_path);
-    TEST_CHECK(started);
-}
 #endif
 
 SENTRY_TEST(native_scope_updates)
@@ -1375,9 +1357,6 @@ SENTRY_TEST(native_scope_updates)
         sentry_options_set_crash_reporting_mode(options, atoi(crash_mode));
     }
     TEST_ASSERT(sentry_init(options) == 0);
-    if (crash_mode) {
-        wait_for_main_loop(options);
-    }
     sentry_set_tag("cleared", "old");
     sentry_attach_bytes("old", 3, "cleared.txt");
     SENTRY_WITH_SCOPE_MUT (scope) {
@@ -1561,7 +1540,19 @@ SENTRY_TEST(native_stall)
     // the daemon logs only in debug mode
     sentry_options_set_debug(options, 1);
     TEST_ASSERT(sentry_init(options) == 0);
-    wait_for_main_loop(options);
+    // the native ready signal precedes transport startup
+    sentry_path_t *log_path
+        = sentry__path_join_str(options->run->run_path, "sentry-daemon.log");
+    uint64_t deadline = sentry__monotonic_time() + 30000;
+    bool started = false;
+    while (!started && sentry__monotonic_time() < deadline) {
+        char *log = sentry__path_read_to_buffer(log_path, NULL);
+        started = log && strstr(log, "Entering main loop");
+        sentry_free(log);
+        sleep_ms(1);
+    }
+    sentry__path_free(log_path);
+    TEST_CHECK(started);
     stall_step("ready");
 
     if (crash) {
