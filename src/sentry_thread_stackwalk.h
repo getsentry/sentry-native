@@ -9,7 +9,8 @@
 // A platform thread stackwalker is compiled in only for the targets below.
 // On any other target `sentry__thread_stackwalk` has no definition.
 #if defined(SENTRY_PLATFORM_MACOS) || defined(SENTRY_PLATFORM_WINDOWS)         \
-    || defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+    || defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)      \
+    || defined(SENTRY_PLATFORM_PS) || defined(SENTRY_PLATFORM_NX)
 #    define SENTRY_HAS_THREAD_STACKWALK 1
 #else
 #    define SENTRY_HAS_THREAD_STACKWALK 0
@@ -21,7 +22,8 @@
 #if SENTRY_HAS_THREAD_STACKWALK                                                \
     && (!defined(SENTRY_PLATFORM_WINDOWS)                                      \
         || ((defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64))      \
-            && !defined(_M_ARM64EC) && !defined(SENTRY_PLATFORM_XBOX)))
+            && !defined(_M_ARM64EC) && !defined(SENTRY_PLATFORM_XBOX)))        \
+    && !defined(SENTRY_PLATFORM_PS) && !defined(SENTRY_PLATFORM_NX)
 #    define SENTRY_HAS_THREAD_LIST 1
 #else
 #    define SENTRY_HAS_THREAD_LIST 0
