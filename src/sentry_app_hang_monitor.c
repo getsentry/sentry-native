@@ -59,7 +59,11 @@ sentry__app_hang_monitor_set_stackwalk_fn(sentry__app_hang_stackwalk_fn fn)
 
 static bool g_running = false;
 static sentry_threadid_t g_thread;
+#    ifdef SENTRY__MUTEX_INIT_DYN
+SENTRY__MUTEX_INIT_DYN(g_wait_mutex)
+#    else
 static sentry_mutex_t g_wait_mutex = SENTRY__MUTEX_INIT;
+#    endif
 static sentry_cond_t g_wait_cond;
 static uint64_t g_timeout_ms = 0;
 static bool g_attach_all_threads = false;
@@ -226,6 +230,7 @@ sentry__app_hang_monitor_start(const sentry_options_t *options)
         g_attach_all_threads = false;
     }
 #    endif
+    SENTRY__MUTEX_INIT_DYN_ONCE(g_wait_mutex);
     sentry__cond_init(&g_wait_cond);
     // Arm before spawning: the worker uses is_active() as its run condition, so
     // it must already be true when the new thread first evaluates the loop.
