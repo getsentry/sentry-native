@@ -2390,3 +2390,29 @@ def test_native_daemon_log_level(cmake, httpserver, level, dumped):
         stderr=subprocess.PIPE,
     )
     assert (b"DEBUG === Daemon starting ===" in result.stderr) == dumped
+
+
+def test_native_wait_for_upload(cmake, httpserver):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+
+    # Outlast the crash handler's capture deadline, which is 30s for sanitizers.
+    delay = (30 if is_asan or is_tsan else 10) + 2
+    responded = []
+
+    def delayed(req):
+        time.sleep(delay)
+        responded.append(time.time())
+        return "OK"
+
+    httpserver.expect_request("/api/123456/envelope/").respond_with_handler(delayed)
+
+    run_crash(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", "shutdown-timeout", str((delay + 10) * 1000), "crash"],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+    )
+    exited = time.time()
+
+    # A container stops with the crashed app, killing the daemon mid-upload.
+    assert responded and responded[0] <= exited

@@ -406,6 +406,23 @@ sentry__crash_context_init(sentry_crash_context_t *ctx)
     sentry__atomic_store(&ctx->sequence, 0);
 }
 
+/**
+ * Returns how long the crashed app waits for the daemon. In
+ * `SENTRY_CRASH_UPLOAD_MODE_SYNC`, the shutdown timeout for uploading the crash
+ * comes on top of the crash handling deadline.
+ */
+static inline uint64_t
+sentry__crash_handler_wait_timeout(const sentry_crash_context_t *ctx)
+{
+    uint64_t timeout = SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS;
+    if (ctx->crash_upload_mode == SENTRY_CRASH_UPLOAD_MODE_ASYNC) {
+        return timeout;
+    }
+    return ctx->shutdown_timeout <= UINT64_MAX - timeout
+        ? timeout + ctx->shutdown_timeout
+        : UINT64_MAX;
+}
+
 // Shared memory size: calculated at compile-time based on actual struct size
 // Add 8KB padding for safety and future additions
 #define SENTRY_CRASH_SHM_SIZE (sizeof(sentry_crash_context_t) + (8 * 1024))
