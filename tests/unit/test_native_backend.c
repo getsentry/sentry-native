@@ -1301,6 +1301,26 @@ SENTRY_TEST(crash_scope_invalid_updates)
 }
 
 #ifdef SENTRY_BACKEND_NATIVE
+// a stalled stream drops scope updates until a snapshot gets through
+static void
+wait_for_scope_sync(sentry_crash_ipc_t *ipc)
+{
+    uint64_t deadline = sentry__monotonic_time() + 30000;
+    while (
+        !sentry__crash_ipc_flush(ipc) && sentry__monotonic_time() < deadline) {
+        sleep_ms(10);
+    }
+    if (sentry__atomic_fetch(&ipc->stalled)) {
+        // the next update sends the snapshot, which may stall in turn
+        sentry_set_release("ipc-release");
+        while (!sentry__crash_ipc_flush(ipc)
+            && sentry__monotonic_time() < deadline) {
+            sleep_ms(10);
+        }
+    }
+    TEST_CHECK(sentry__crash_ipc_flush(ipc));
+}
+
 static sentry_value_t
 native_scope_on_crash(const sentry_ucontext_t *UNUSED(uctx),
     sentry_value_t event, sentry_hint_t *hint, void *UNUSED(data))
@@ -1444,6 +1464,7 @@ SENTRY_TEST(native_scope_updates)
         if (crash_mode && !callback) {
             // exercise staged IPC state without a crash-time snapshot
             current->backend->except_func = NULL;
+            wait_for_scope_sync(*(sentry_crash_ipc_t **)current->backend->data);
         }
     }
     if (crash_mode) {
