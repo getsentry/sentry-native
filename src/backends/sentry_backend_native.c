@@ -938,6 +938,7 @@ native_backend_startup(
 
     // Pass debug logging setting to daemon
     ctx->debug_enabled = options->debug;
+    ctx->logger_level = (int)options->logger.logger_level;
     ctx->attach_screenshot = options->attach_screenshot;
     ctx->attach_session_replay = options->attach_session_replay;
     ctx->session_replay_duration = options->session_replay_duration;

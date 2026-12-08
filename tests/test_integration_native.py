@@ -2376,3 +2376,17 @@ def test_native_daemon_start_failure(cmake, tmp_path_factory, daemon):
         b"crash daemon exited before signaling ready" in result.stderr
         or b"did not signal ready" not in result.stderr
     )
+
+
+@pytest.mark.parametrize("level, dumped", [([], True), (["warning"], False)])
+def test_native_daemon_log_level(cmake, httpserver, level, dumped):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+
+    result = run(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", *level],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+        stderr=subprocess.PIPE,
+    )
+    assert (b"DEBUG === Daemon starting ===" in result.stderr) == dumped
