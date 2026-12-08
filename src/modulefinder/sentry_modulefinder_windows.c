@@ -170,7 +170,7 @@ load_modules(void)
                 // pin by address since some module paths (e.g. hotpatches)
                 // are NT paths that LoadLibraryExW cannot open
                 GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                    (LPCWSTR)module.modBaseAddr, &module_handle);
+                    (LPCWSTR)module.hModule, &module_handle);
             } else {
                 char *module_name = sentry__string_from_wstr(module.szModule);
                 if (module_name) {
