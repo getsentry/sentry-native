@@ -281,6 +281,10 @@ typedef struct {
     bool wer_integration;
     volatile long wer_done;
     char wer_report_id[SENTRY_WER_REPORT_ID_SIZE];
+
+    // Most recent stowed exception, captured by the WER module
+    HRESULT stowed_result;
+    sentry_crash_capture_t stowed;
 } sentry_crash_platform_windows_t;
 
 typedef struct {

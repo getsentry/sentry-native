@@ -104,6 +104,64 @@ open_native_crash_objects(const sentry_wer_registration_t *registration,
     return TRUE;
 }
 
+#ifndef STATUS_STOWED_EXCEPTION
+#    define STATUS_STOWED_EXCEPTION ((DWORD)0xC000027BL)
+#endif
+#define STOWED_EXCEPTION_V2_SIGNATURE 0x53453032 // 'SE02'
+#define STOWED_EXCEPTION_FORM_STACK_TRACE 1
+
+// `STOWED_EXCEPTION_INFORMATION_V2` up to `StackTrace`:
+// https://learn.microsoft.com/en-us/windows/win32/wer/stowed-exception-information-v2
+typedef struct {
+    struct {
+        ULONG Size;
+        ULONG Signature;
+    } Header;
+    HRESULT ResultCode;
+    DWORD ExceptionForm : 2;
+    DWORD ThreadId : 30;
+    PVOID ExceptionAddress;
+    ULONG StackTraceWordSize;
+    ULONG StackTraceWords;
+    PVOID StackTrace;
+} STOWED_EXCEPTION_INFORMATION_V2_9600;
+
+static void
+capture_stowed_exception(HANDLE process, const EXCEPTION_RECORD *record,
+    sentry_crash_platform_windows_t *platform)
+{
+    // ExceptionInformation[0] holds an array of pointers to the stowed
+    // exceptions, the most recent first
+    PVOID address = NULL;
+    STOWED_EXCEPTION_INFORMATION_V2_9600 info = { 0 };
+    if (record->ExceptionCode != STATUS_STOWED_EXCEPTION
+        || record->NumberParameters < 2 || record->ExceptionInformation[1] == 0
+        || !ReadProcessMemory(process, (LPCVOID)record->ExceptionInformation[0],
+            &address, sizeof(address), NULL)
+        || !ReadProcessMemory(process, address, &info, sizeof(info), NULL)
+        || info.Header.Signature != STOWED_EXCEPTION_V2_SIGNATURE
+        || info.ExceptionForm != STOWED_EXCEPTION_FORM_STACK_TRACE
+        || info.StackTraceWordSize != sizeof(uintptr_t)) {
+        return;
+    }
+
+    uintptr_t ips[SENTRY_CRASH_MAX_BACKTRACE_FRAMES] = { 0 };
+    size_t count = info.StackTraceWords;
+    if (count > SENTRY_CRASH_MAX_BACKTRACE_FRAMES) {
+        count = SENTRY_CRASH_MAX_BACKTRACE_FRAMES;
+    }
+    if (!ReadProcessMemory(
+            process, info.StackTrace, ips, count * sizeof(uintptr_t), NULL)) {
+        return;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        platform->stowed.ips[i] = ips[i];
+    }
+    platform->stowed.count = (uint32_t)count;
+    platform->stowed_result = info.ResultCode;
+}
+
 static BOOL
 process_wer_exception(
     PVOID context, const WER_RUNTIME_EXCEPTION_INFORMATION *exception_info)
@@ -150,6 +208,8 @@ process_wer_exception(
         ctx->platform.num_threads = 1;
         ctx->platform.threads[0].thread_id = ctx->crashed_tid;
         ctx->platform.threads[0].context = exception_info->context;
+        capture_stowed_exception(exception_info->hProcess,
+            &exception_info->exceptionRecord, &ctx->platform);
 
         InterlockedExchange(&ctx->state, SENTRY_CRASH_STATE_CRASHED);
         if (SetEvent(event)) {

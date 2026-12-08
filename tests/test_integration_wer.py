@@ -596,6 +596,15 @@ def test_wer_winui(cmake, httpserver, crash_arg, exception_code):
     assert "some value" in report
     assert "not-expected-tag" not in report
 
+    if exception_code == STATUS_STOWED_EXCEPTION:
+        event = Envelope.deserialize(httpserver.log[0][0].get_data()).get_event()
+        stowed, _ = event["exception"]["values"]
+        assert stowed["type"] == "0x80004005"  # E_FAIL
+        assert any(
+            frame.get("package", "").endswith("sentry_test_winui.exe")
+            for frame in stowed["stacktrace"]["frames"]
+        )
+
 
 @pytest.mark.skipif(not has_native or is_qemu, reason="native backend not available")
 def test_wer_session(cmake, httpserver):

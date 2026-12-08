@@ -496,7 +496,7 @@ def assert_native_crash(envelope, exception_code=None):
     assert event["event_id"]
     assert_matches(event, {"level": "fatal"})
 
-    exc = event["exception"]["values"][0]
+    exc = event["exception"]["values"][-1]
     assert exc["mechanism"]["type"] == "signalhandler"
     assert exc["mechanism"]["handled"] is False
     if exception_code is not None:
