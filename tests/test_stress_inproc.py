@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from . import adb, android_library_path, android_tmp, Envelope
+from . import adb, android_library_path, android_tmp, crash_env, Envelope
 from .assertions import assert_inproc_crash
 from .build_config import get_test_executable_cmake_args, get_test_executable_env
 from .conditions import is_android, is_tsan, is_wine
@@ -69,7 +69,7 @@ def run_stress_test(tmp_path, test_executable, test_name, database_path=None):
     if database_path is None:
         database_path = tmp_path / ".sentry-native"
 
-    env = os.environ.copy()
+    env = crash_env(os.environ.copy())
     if sys.platform != "win32":
         env["LD_LIBRARY_PATH"] = str(tmp_path) + ":" + env.get("LD_LIBRARY_PATH", "")
 
