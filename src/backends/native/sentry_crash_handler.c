@@ -1320,6 +1320,17 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
+    // Legacy CoreCLR (.NET 8.0 and earlier): call CoreCLR's filter first for
+    // CLR exceptions, so it raises AppDomain.UnhandledException before the
+    // capture
+    if (exception_info->ExceptionRecord->ExceptionCode == 0xE0434352
+        && g_previous_filter) {
+        LONG result = g_previous_filter(exception_info);
+        if (result != EXCEPTION_CONTINUE_SEARCH || !g_crash_ipc) {
+            return result;
+        }
+    }
+
     sentry__enter_crash_handler();
     // Only handle crash once
     static volatile long handling_crash = 0;
