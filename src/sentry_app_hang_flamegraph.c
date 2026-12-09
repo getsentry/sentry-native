@@ -115,9 +115,12 @@ sentry__app_hang_flamegraph_new(size_t max_nodes, size_t max_frames)
     }
     fg->mapping = mapping;
     fg->mapping_size = size;
-    fg->frames = (uint64_t *)mapping;
-    fg->nodes = (flamegraph_node_t *)(mapping + frames_size);
-    fg->slots = (uint32_t *)(mapping + frames_size + nodes_size);
+    // The mapping is page- or malloc-aligned for the frames (8 bytes), and the
+    // sizes before the nodes and slots are multiples of their 4-byte alignment,
+    // so every section is aligned. Casting through `void *` tells the compiler.
+    fg->frames = (uint64_t *)(void *)mapping;
+    fg->nodes = (flamegraph_node_t *)(void *)(mapping + frames_size);
+    fg->slots = (uint32_t *)(void *)(mapping + frames_size + nodes_size);
     fg->slot_mask = slot_count - 1;
     fg->max_frames = (uint32_t)max_frames;
     fg->max_nodes = (uint32_t)max_nodes;
