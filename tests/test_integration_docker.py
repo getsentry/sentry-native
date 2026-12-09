@@ -8,7 +8,7 @@ from pytest_httpserver import HTTPServer
 
 from . import crash_env, make_dsn, Envelope
 from .assertions import assert_minidump, assert_native_crash
-from .conditions import has_native, is_android, is_qemu, is_wine
+from .conditions import has_native, is_android, is_asan, is_qemu, is_wine
 
 pytestmark = pytest.mark.skipif(
     not (
@@ -17,8 +17,9 @@ pytestmark = pytest.mark.skipif(
         and not is_android
         and not is_qemu
         and not is_wine
+        and shutil.which("docker")
     ),
-    reason="Docker tests require native backend on Linux",
+    reason="Requires Docker and native backend on Linux",
 )
 
 
@@ -92,6 +93,7 @@ def docker_httpserver():
         server.stop()
 
 
+@pytest.mark.skipif(is_asan, reason="sentry_crash() under ASan does not kill PID 1")
 def test_docker_ephemeral_crash(cmake, docker_httpserver):
     """
     Crash in a throwaway container without persistent storage: the crash and
