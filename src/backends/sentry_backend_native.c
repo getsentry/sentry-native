@@ -938,6 +938,7 @@ native_backend_startup(
 
     // Pass debug logging setting to daemon
     ctx->debug_enabled = options->debug;
+    ctx->logger_level = (int)options->logger.logger_level;
     ctx->attach_screenshot = options->attach_screenshot;
     ctx->attach_session_replay = options->attach_session_replay;
     ctx->session_replay_duration = options->session_replay_duration;
@@ -1111,7 +1112,7 @@ native_backend_startup(
         state->ipc->message_fd[1], daemon_handler_path);
 #    elif defined(SENTRY_PLATFORM_WINDOWS)
     daemon_handler_path = resolve_handler_path(options);
-    uint64_t tid = (uint64_t)GetCurrentThreadId();
+    uint64_t tid = sentry__current_tid();
     state->daemon_pid
         = daemon_start(GetCurrentProcessId(), tid, state->ipc->event_handle,
             state->ipc->ready_event_handle, state->ipc->message_read_handle,

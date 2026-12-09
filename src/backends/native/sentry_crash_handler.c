@@ -1,4 +1,4 @@
-// Define _DARWIN_C_SOURCE for pthread_threadid_np on macOS
+// Define _DARWIN_C_SOURCE for pthread_mach_thread_np on macOS
 // Must be defined before including any system headers
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #    define _DARWIN_C_SOURCE
@@ -203,26 +203,6 @@ is_trap_handled(void)
         && current.sa_sigaction == crash_signal_handler;
 }
 #    endif
-
-/**
- * Get current thread ID (signal-safe)
- */
-static pid_t
-get_tid(void)
-{
-#    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
-    return (pid_t)syscall(SYS_gettid);
-#    elif defined(SENTRY_PLATFORM_MACOS)
-    // Use pthread_threadid_np for a unique thread ID that matches
-    // what we store in the crash context. Note: mach_thread_self()
-    // would leak a Mach port reference in signal handler context.
-    uint64_t tid = 0;
-    pthread_threadid_np(pthread_self(), &tid);
-    return (pid_t)tid;
-#    else
-    return getpid();
-#    endif
-}
 
 // safe_strxxx are only used on macOS (for stack path and module names)
 #    if defined(SENTRY_PLATFORM_MACOS)
@@ -527,7 +507,7 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
 
     // Fill crash context
     ctx->crashed_pid = getpid();
-    ctx->crashed_tid = get_tid();
+    ctx->crashed_tid = (pid_t)sentry__current_tid();
     ctx->capture.count = 0;
     ctx->capture.frame_pointer = false;
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
@@ -995,7 +975,7 @@ daemon_handling:
 
     // Dump daemon log for debugging (uses stdio, safe after page allocator
     // enabled)
-    if (ctx && ctx->run_path[0] != '\0') {
+    if (ctx && ctx->debug_enabled && ctx->run_path[0] != '\0') {
         // Static to save signal stack space (guarded by handling_crash)
         static char log_path[SENTRY_CRASH_MAX_PATH];
         const char suffix[] = "/sentry-daemon.log";
@@ -1320,6 +1300,17 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
+    // Legacy CoreCLR (.NET 8.0 and earlier): call CoreCLR's filter first for
+    // CLR exceptions, so it raises AppDomain.UnhandledException before the
+    // capture
+    if (exception_info->ExceptionRecord->ExceptionCode == 0xE0434352
+        && g_previous_filter) {
+        LONG result = g_previous_filter(exception_info);
+        if (result != EXCEPTION_CONTINUE_SEARCH || !g_crash_ipc) {
+            return result;
+        }
+    }
+
     sentry__enter_crash_handler();
     // Only handle crash once
     static volatile long handling_crash = 0;
@@ -1351,7 +1342,7 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
 
     // Fill crash context
     ctx->crashed_pid = GetCurrentProcessId();
-    ctx->crashed_tid = GetCurrentThreadId();
+    ctx->crashed_tid = (pid_t)sentry__current_tid();
 
     // Store exception information
     ctx->platform.exception_code
@@ -1371,7 +1362,7 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
     // which safely captures all thread contexts from outside the crashed
     // process using the debugger API with ClientPointers=TRUE.
     ctx->platform.num_threads = 1;
-    ctx->platform.threads[0].thread_id = GetCurrentThreadId();
+    ctx->platform.threads[0].thread_id = (DWORD)sentry__current_tid();
     ctx->platform.threads[0].context = *exception_info->ContextRecord;
 
     sentry__crash_ipc_notify(ipc);

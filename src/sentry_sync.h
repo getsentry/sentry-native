@@ -717,6 +717,14 @@ sentry__atomic_fetch_u64(sentry_atomic_u64_t *val)
 int sentry__thread_setname(
     sentry_threadid_t thread_id, const char *thread_name);
 
+/**
+ * Returns the id of the current thread, in the id space of
+ * `sentry__thread_stackwalk` and `sentry__thread_list`.
+ *
+ * Safe to call from signal handlers.
+ */
+uint64_t sentry__current_tid(void);
+
 struct sentry_bgworker_s;
 typedef struct sentry_bgworker_s sentry_bgworker_t;
 
