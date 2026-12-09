@@ -1341,12 +1341,23 @@ def test_native_smart_mode_captures_indirect_heap_memory(cmake, httpserver):
 
 
 @pytest.mark.skipif(
-    sys.platform != "linux" or is_wine,
-    reason="Only the Linux minidump writer captures module data",
+    sys.platform == "win32" or is_wine,
+    reason="The Windows minidump writer does not capture module data",
 )
 def test_native_smart_mode_captures_rodata(cmake, httpserver):
     """SMART mode captures string literals referenced from the stack."""
-    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    # Static build so the hardened-runtime process can load itself without
+    # tripping the dyld "different team IDs" check on ad-hoc-signed dylibs.
+    tmp_path = cmake(
+        ["sentry_test_integration"],
+        {"SENTRY_BACKEND": "native", "BUILD_SHARED_LIBS": "OFF"},
+    )
+
+    if sys.platform == "darwin":
+        _codesign_for_task_for_pid(
+            str(tmp_path / "sentry_test_integration"),
+            str(tmp_path / "sentry-crash"),
+        )
 
     httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
 
