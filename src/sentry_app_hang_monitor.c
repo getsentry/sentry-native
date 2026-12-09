@@ -79,9 +79,11 @@ static bool g_attach_all_threads = false;
 static void
 watchdog_wait(uint64_t ms)
 {
+    // Windows takes the timeout as a 32-bit `DWORD`.
+    const uint32_t wait_ms = ms > UINT32_MAX ? UINT32_MAX : (uint32_t)ms;
     sentry__mutex_lock(&g_wait_mutex);
     if (sentry__app_hang_is_active()) {
-        sentry__cond_wait_timeout(&g_wait_cond, &g_wait_mutex, ms);
+        sentry__cond_wait_timeout(&g_wait_cond, &g_wait_mutex, wait_ms);
     }
     sentry__mutex_unlock(&g_wait_mutex);
 }

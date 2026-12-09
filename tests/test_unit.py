@@ -12,6 +12,7 @@ def _skip_if_unsupported(unittest):
     if unittest in (
         "app_hang_end_to_end",
         "app_hang_with_all_threads",
+        "app_hang_flamegraph_end_to_end",
     ) and os.environ.get("TEST_QEMU"):
         pytest.skip(
             f"{unittest} requires real signal delivery (unsupported under qemu-user)"

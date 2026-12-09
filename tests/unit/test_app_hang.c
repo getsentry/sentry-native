@@ -708,6 +708,14 @@ SENTRY_TEST(app_hang_flamegraph_end_to_end)
 
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 1);
     TEST_CHECK(result.has_flamegraph);
-    TEST_CHECK(result.flamegraph_samples >= 2);
     TEST_CHECK(result.in_app_frames >= 1);
+    // Under valgrind, a sample can take longer than the whole sampling run.
+    long min_samples = 2;
+#if defined(SENTRY_PLATFORM_LINUX)
+    const char *analyzer = getenv("RUN_ANALYZER");
+    if (analyzer && strstr(analyzer, "valgrind")) {
+        min_samples = 1;
+    }
+#endif
+    TEST_CHECK(result.flamegraph_samples >= min_samples);
 }
