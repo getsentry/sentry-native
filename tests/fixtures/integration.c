@@ -719,6 +719,33 @@ create_debug_crumb(const char *message)
 #    define sleep_ms(MILLISECONDS) usleep(MILLISECONDS * 1000)
 #endif
 
+#if !defined(SENTRY_PLATFORM_WINDOWS)
+#    include <errno.h>
+#    include <time.h>
+#endif
+
+// Blocks the calling thread for `ms`, the way a hang would. On Linux, every app
+// hang sample interrupts a sleep (`EINTR`), so the sleep resumes until the
+// deadline. Returns how often it was interrupted, which shows that the
+// watchdog sampled this thread.
+static int
+hang_for_ms(long ms)
+{
+#if defined(SENTRY_PLATFORM_WINDOWS)
+    Sleep((DWORD)ms);
+    return 0;
+#else
+    int interrupted = 0;
+    struct timespec remaining;
+    remaining.tv_sec = ms / 1000;
+    remaining.tv_nsec = (ms % 1000) * 1000000L;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
+        interrupted++;
+    }
+    return interrupted;
+#endif
+}
+
 #ifdef SENTRY_PLATFORM_WINDOWS
 typedef DWORD(WINAPI *thread_func_t)(LPVOID);
 
@@ -858,6 +885,19 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "app-hang")) {
         sentry_options_set_enable_app_hang_tracking(options, 1);
         sentry_options_set_app_hang_timeout(options, 1000);
+    }
+
+    // Sample the hang into a flamegraph, quickly. With `app-hang-flamegraph`
+    // the hang is sent once sampling reaches 1.5 s, while still hung. With
+    // `app-hang-long-sampling` sampling outlasts the hang, so it is still
+    // running when the process crashes or exits.
+    if (has_arg(argc, argv, "app-hang-flamegraph")
+        || has_arg(argc, argv, "app-hang-long-sampling")) {
+        sentry_options_set_enable_app_hang_flamegraphs(options, 1);
+        sentry_options_set_app_hang_sampling_threshold(options, 50);
+        sentry_options_set_app_hang_sampling_interval(options, 20);
+        sentry_options_set_app_hang_max_sampling_duration(options,
+            has_arg(argc, argv, "app-hang-long-sampling") ? 60000 : 1500);
     }
 
     if (has_arg(argc, argv, "attach-stacktrace")) {
@@ -1456,7 +1496,15 @@ main(int argc, char **argv)
 
         // Block the monitored thread past the configured timeout so the
         // watchdog samples this hung thread and captures an AppHang event.
-        sleep_s(3);
+        // With `app-hang-crash`, crash mid-hang: past the timeout, while
+        // flamegraph sampling is still running.
+        const bool crash = has_arg(argc, argv, "app-hang-crash");
+        const int interrupted = hang_for_ms(crash ? 1500 : 3000);
+        printf("app-hang: interrupted %d times\n", interrupted);
+        fflush(stdout);
+        if (crash) {
+            sentry_crash();
+        }
 
         printf("app-hang: finishing\n");
         fflush(stdout);
