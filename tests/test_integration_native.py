@@ -1344,7 +1344,20 @@ def test_native_smart_mode_captures_indirect_heap_memory(cmake, httpserver):
     sys.platform == "win32" or is_wine,
     reason="The Windows minidump writer does not capture module data",
 )
-def test_native_smart_mode_captures_rodata(cmake, httpserver):
+@pytest.mark.parametrize(
+    "task_port",
+    [
+        True,
+        pytest.param(
+            False,
+            marks=pytest.mark.skipif(
+                sys.platform != "darwin",
+                reason="Only macOS writes minidumps without a task port",
+            ),
+        ),
+    ],
+)
+def test_native_smart_mode_captures_rodata(cmake, httpserver, task_port):
     """SMART mode captures string literals referenced from the stack."""
     # Static build so the hardened-runtime process can load itself without
     # tripping the dyld "different team IDs" check on ad-hoc-signed dylibs.
@@ -1353,7 +1366,7 @@ def test_native_smart_mode_captures_rodata(cmake, httpserver):
         {"SENTRY_BACKEND": "native", "BUILD_SHARED_LIBS": "OFF"},
     )
 
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and task_port:
         _codesign_for_task_for_pid(
             str(tmp_path / "sentry_test_integration"),
             str(tmp_path / "sentry-crash"),
@@ -1378,6 +1391,16 @@ def test_native_smart_mode_captures_rodata(cmake, httpserver):
     dump = _parse_minidump(minidump_files[0])
     assert b"sentry-rodata-marker" in dump["data"]
     _assert_no_overlapping_regions(dump)
+
+    # The pointer to the string lives on the stack, which consumers read
+    # through the memory list.
+    thread = next(
+        t for t in dump["threads"] if t["thread_id"] == dump["crashing_thread_id"]
+    )
+    assert any(
+        start <= thread["stack_start"] < start + size
+        for start, size in dump["memory_regions"]
+    )
 
 
 def test_native_uses_existing_run(cmake):
