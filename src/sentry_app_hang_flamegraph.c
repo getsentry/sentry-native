@@ -278,6 +278,11 @@ value_as_size(sentry_value_t value)
         const double size = sentry_value_as_double(value);
         return size > 0 ? (uint64_t)size : 0;
     }
+    case SENTRY_VALUE_TYPE_NULL:
+    case SENTRY_VALUE_TYPE_BOOL:
+    case SENTRY_VALUE_TYPE_STRING:
+    case SENTRY_VALUE_TYPE_LIST:
+    case SENTRY_VALUE_TYPE_OBJECT:
     default:
         return 0;
     }
