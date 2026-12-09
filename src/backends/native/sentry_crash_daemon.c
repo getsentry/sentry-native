@@ -5057,7 +5057,7 @@ sentry__crash_daemon_main(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
         // Set up Sentry logger to write to file
         // Use log level from parent's debug setting
         sentry_level_t log_level = ipc->shmem->debug_enabled
-            ? SENTRY_LEVEL_DEBUG
+            ? (sentry_level_t)ipc->shmem->logger_level
             : SENTRY_LEVEL_INFO;
         sentry_logger_t file_logger = { .logger_func = daemon_file_logger,
             .logger_data = log_file,

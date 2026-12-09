@@ -322,6 +322,7 @@ typedef struct {
     int thread_stackwalk_mode; // sentry_thread_stackwalk_mode_t
     uint32_t max_stack_capture_size;
     bool debug_enabled; // Debug logging enabled in parent process
+    int logger_level; // sentry_level_t
     bool attach_screenshot; // Screenshot attachment enabled in parent process
     bool attach_session_replay; // Session replay attachment enabled in parent
                                 // process

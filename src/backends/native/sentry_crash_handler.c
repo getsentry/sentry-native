@@ -975,7 +975,7 @@ daemon_handling:
 
     // Dump daemon log for debugging (uses stdio, safe after page allocator
     // enabled)
-    if (ctx && ctx->run_path[0] != '\0') {
+    if (ctx && ctx->debug_enabled && ctx->run_path[0] != '\0') {
         // Static to save signal stack space (guarded by handling_crash)
         static char log_path[SENTRY_CRASH_MAX_PATH];
         const char suffix[] = "/sentry-daemon.log";
