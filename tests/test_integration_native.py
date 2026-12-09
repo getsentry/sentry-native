@@ -1341,8 +1341,8 @@ def test_native_smart_mode_captures_indirect_heap_memory(cmake, httpserver):
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32" or is_wine,
-    reason="The Windows minidump writer does not capture module data",
+    is_wine,
+    reason="Wine does not capture indirectly referenced minidump memory",
 )
 @pytest.mark.parametrize(
     "task_port",
