@@ -297,6 +297,28 @@ typedef struct {
 #        pragma warning(pop)
 #    endif
 
+#    ifndef STATUS_STOWED_EXCEPTION
+#        define STATUS_STOWED_EXCEPTION ((DWORD)0xC000027BL)
+#    endif
+#    define STOWED_EXCEPTION_V2_SIGNATURE 0x53453032 // 'SE02'
+#    define STOWED_EXCEPTION_FORM_STACK_TRACE 1
+
+// `STOWED_EXCEPTION_INFORMATION_V2` up to `StackTrace`:
+// https://learn.microsoft.com/en-us/windows/win32/wer/stowed-exception-information-v2
+typedef struct {
+    struct {
+        ULONG Size;
+        ULONG Signature;
+    } Header;
+    HRESULT ResultCode;
+    DWORD ExceptionForm : 2;
+    DWORD ThreadId : 30;
+    PVOID ExceptionAddress;
+    ULONG StackTraceWordSize;
+    ULONG StackTraceWords;
+    PVOID StackTrace;
+} STOWED_EXCEPTION_INFORMATION_V2_9600;
+
 #endif
 
 /**
