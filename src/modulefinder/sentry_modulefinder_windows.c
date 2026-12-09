@@ -122,7 +122,7 @@ extract_pdb_info(uintptr_t image_addr, size_t image_size, sentry_value_t module)
 }
 
 static void
-log_library_load_error(const wchar_t *module_filename_w)
+log_module_handle_error(const wchar_t *module_filename_w)
 {
     const DWORD ec = GetLastError();
     LPWSTR msg_w = NULL;
@@ -143,7 +143,7 @@ log_library_load_error(const wchar_t *module_filename_w)
         }
         return;
     }
-    SENTRY_ERRORF("LoadLibraryExW failed (%lu): %s (\"%s\")\n", ec,
+    SENTRY_ERRORF("GetModuleHandleExW failed (%lu): %s (\"%s\")\n", ec,
         msg ? msg : "(no message)", module_filename);
     sentry_free(module_filename);
     sentry_free(msg);
@@ -167,8 +167,9 @@ load_modules(void)
             HMODULE module_handle = NULL;
             if (GetModuleFileNameExW(GetCurrentProcess(), module.hModule,
                     module_filename_w, MAX_PATH_BUFFER_SIZE)) {
-                module_handle = LoadLibraryExW(
-                    module_filename_w, NULL, LOAD_LIBRARY_AS_DATAFILE);
+                // hold a reference during extract_pdb_info()
+                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                    (LPCWSTR)module.hModule, &module_handle);
             } else {
                 char *module_name = sentry__string_from_wstr(module.szModule);
                 if (module_name) {
@@ -179,7 +180,7 @@ load_modules(void)
                 continue;
             }
             if (!module_handle) {
-                log_library_load_error(module_filename_w);
+                log_module_handle_error(module_filename_w);
                 continue;
             }
             MEMORY_BASIC_INFORMATION vmem_info = { 0 };
