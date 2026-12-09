@@ -104,10 +104,13 @@
 **Features**:
 
 - Android: Attach the stack traces of all threads to app-hang events through the NDK bindings via `NdkOptions.setAppHangAttachAllThreads()`. ([#2344](https://github.com/getsentry/sentry-native/pull/2344))
+- Native/Windows: add a version resource to `sentry-crash.exe`. ([#2376](https://github.com/getsentry/sentry-native/pull/2376))
 
 **Fixes**:
 
 - Crashpad/macOS: `crashpad_handler` and the Crashpad client no longer link `ApplicationServices`, `CoreGraphics` and `CoreText`, which Apple considers unsafe in daemons. ([crashpad#182](https://github.com/getsentry/crashpad/pull/182), [mini_chromium#9](https://github.com/getsentry/mini_chromium/pull/9))
+- Crashpad: upload a crash report that arrives while the handler is still busy, instead of leaving it pending for the next app start. ([crashpad#184](https://github.com/getsentry/crashpad/pull/184))
+- Windows: include modules with NT namespace paths, such as hotpatch images, in the module list instead of logging `LoadLibraryExW failed` errors. ([#2381](https://github.com/getsentry/sentry-native/pull/2381))
 
 **Thank you**:
 
