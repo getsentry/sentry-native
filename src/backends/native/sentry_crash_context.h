@@ -9,6 +9,7 @@
 
 #include "sentry.h" // For sentry_minidump_mode_t
 #include "sentry_boot.h"
+#include "sentry_options.h"
 #include "sentry_os.h"
 #include "sentry_sync.h"
 #include "sentry_utils.h"
@@ -418,9 +419,11 @@ sentry__crash_handler_wait_timeout(const sentry_crash_context_t *ctx)
     if (ctx->crash_upload_mode == SENTRY_CRASH_UPLOAD_MODE_ASYNC) {
         return timeout;
     }
-    return ctx->shutdown_timeout <= UINT64_MAX - timeout
-        ? timeout + ctx->shutdown_timeout
-        : UINT64_MAX;
+    uint64_t shutdown_timeout = ctx->shutdown_timeout != UINT64_MAX
+        ? ctx->shutdown_timeout
+        : SENTRY_DEFAULT_SHUTDOWN_TIMEOUT;
+    return shutdown_timeout <= UINT64_MAX - timeout ? timeout + shutdown_timeout
+                                                    : UINT64_MAX;
 }
 
 // Shared memory size: calculated at compile-time based on actual struct size
