@@ -197,7 +197,6 @@ app_hang_capture(uint64_t hang_time_ms, uint64_t tid)
 static bool g_sampling = false;
 static uint64_t g_threshold_ms = 0;
 static uint64_t g_interval_ms = 0;
-static uint64_t g_max_duration_ms = 0;
 static sentry_app_hang_flamegraph_t *g_flamegraph = NULL;
 static char **g_in_app_includes = NULL;
 static size_t g_in_app_include_count = 0;
@@ -254,21 +253,24 @@ load_in_app_includes(sentry_value_t prefixes)
 
 typedef enum {
     SAMPLING_HANG_ENDED,
-    SAMPLING_LIMIT_REACHED,
+    SAMPLING_TIMEOUT_REACHED,
     SAMPLING_PAUSED,
     SAMPLING_STOPPED,
 } sampling_end_t;
 
 // Samples the hung thread every interval into `g_flamegraph`, until the hang
-// ends (`*end_hb` is then the heartbeat that ended it), the maximum sampling
-// duration is reached, detection is paused, or the watchdog stops.
+// reaches `app_hang_timeout` with at least one sample, the hang ends (`*end_hb`
+// is then the heartbeat that ended it), detection is paused, or the watchdog
+// stops. A thread that cannot be sampled (e.g. in uninterruptible sleep) is
+// sampled past the timeout until one sample works, as a failed snapshot is
+// retried.
 static sampling_end_t
 sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
 {
     sentry__app_hang_flamegraph_clear(g_flamegraph);
     g_first_count = 0;
-    const uint64_t start = sentry__monotonic_time();
-    uint64_t next = start;
+    const uint64_t deadline = hb + g_timeout_ms;
+    uint64_t next = sentry__monotonic_time();
     for (;;) {
         void *ips[SENTRY_APP_HANG_MAX_FRAMES];
         const size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
@@ -295,24 +297,27 @@ sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
                 return SAMPLING_PAUSED;
             }
             const uint64_t now = sentry__monotonic_time();
-            if (now - start >= g_max_duration_ms) {
-                return SAMPLING_LIMIT_REACHED;
+            const bool sampled
+                = sentry__app_hang_flamegraph_sample_count(g_flamegraph) > 0;
+            if (now >= deadline && sampled) {
+                return SAMPLING_TIMEOUT_REACHED;
             }
             if (now >= next) {
                 break;
             }
-            watchdog_wait(next - now);
+            // Wake at the timeout if it comes before the next sample.
+            const uint64_t wake = sampled && deadline < next ? deadline : next;
+            watchdog_wait(wake > now ? wake - now : 1);
         }
     }
 }
 
-// Returns false when nothing was sampled, so nothing was sent.
-static bool
+static void
 send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
 {
     if (sentry__app_hang_flamegraph_sample_count(g_flamegraph) == 0) {
         SENTRY_DEBUG("app-hang: no frames sampled, skipping event");
-        return false;
+        return;
     }
     sentry_value_t modules = sentry_get_modules_list();
     size_t len = 0;
@@ -355,20 +360,18 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     }
 #        endif
     sentry__capture_event(event, NULL, hint);
-    return true;
 }
 
-// Returns whether this hang is done with: reported, ended, or paused. A hang
-// that reached the maximum sampling duration without a single sample (e.g. a
-// thread in uninterruptible sleep) is not, so it is sampled again, as a failed
-// snapshot is retried without flamegraphs.
-static bool
+// Samples one hang and reports it, as the snapshot would be: once it reaches
+// `app_hang_timeout`, while still hung.
+static void
 sample_and_report(sentry_app_hang_latch_t latch)
 {
     const uint64_t hb = latch.last_heartbeat_ms;
     uint64_t end_hb = hb;
     switch (sample_hang(hb, latch.target_tid, &end_hb)) {
     case SAMPLING_HANG_ENDED: {
+        // Ended before the timeout, unless the watchdog woke up late.
         const uint64_t hang_time_ms = end_hb > hb ? end_hb - hb : 0;
         if (hang_time_ms >= g_timeout_ms) {
             send_sampled_hang(latch.target_tid, hang_time_ms);
@@ -379,10 +382,10 @@ sample_and_report(sentry_app_hang_latch_t latch)
         }
         break;
     }
-    case SAMPLING_LIMIT_REACHED:
-        // Reported now, so a hang that never ends is reported too.
-        return send_sampled_hang(latch.target_tid,
+    case SAMPLING_TIMEOUT_REACHED:
+        send_sampled_hang(latch.target_tid,
             sentry__monotonic_time() - latch.last_heartbeat_ms);
+        break;
     case SAMPLING_PAUSED:
         SENTRY_DEBUG("app-hang: paused while sampling, dropping samples");
         break;
@@ -390,7 +393,6 @@ sample_and_report(sentry_app_hang_latch_t latch)
         // Closing or crashing: the samples are lost, as a snapshot would be.
         break;
     }
-    return true;
 }
 
 static void
@@ -403,9 +405,11 @@ start_sampling(const sentry_options_t *options)
         ? options->app_hang_sampling_threshold
         : 1;
     g_interval_ms = options->app_hang_sampling_interval;
-    g_max_duration_ms = options->app_hang_max_sampling_duration;
-    // One sample per interval, each up to SENTRY_APP_HANG_MAX_FRAMES deep.
-    const uint64_t samples = g_max_duration_ms / g_interval_ms + 1;
+    // One sample per interval from the threshold to the timeout, each up to
+    // SENTRY_APP_HANG_MAX_FRAMES deep.
+    const uint64_t samples = g_timeout_ms > g_threshold_ms
+        ? (g_timeout_ms - g_threshold_ms) / g_interval_ms + 1
+        : 1;
     const size_t nodes = samples
             > SENTRY_APP_HANG_MAX_FLAMEGRAPH_NODES / SENTRY_APP_HANG_MAX_FRAMES
         ? SENTRY_APP_HANG_MAX_FLAMEGRAPH_NODES
@@ -477,9 +481,8 @@ worker(void *arg)
         if (g_sampling) {
             if (sentry__app_hang_should_capture(latch.last_heartbeat_ms, now,
                     g_threshold_ms, last_fired_hb)) {
-                if (sample_and_report(latch)) {
-                    last_fired_hb = latch.last_heartbeat_ms;
-                }
+                sample_and_report(latch);
+                last_fired_hb = latch.last_heartbeat_ms;
             }
             continue;
         }

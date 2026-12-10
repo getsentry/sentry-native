@@ -428,8 +428,6 @@ SENTRY_TEST(app_hang_flamegraph_options)
         sentry_options_get_app_hang_sampling_threshold(options), 250);
     TEST_CHECK_INT_EQUAL(
         sentry_options_get_app_hang_sampling_interval(options), 50);
-    TEST_CHECK_INT_EQUAL(
-        sentry_options_get_app_hang_max_sampling_duration(options), 10000);
 
     sentry_options_set_enable_app_hang_flamegraphs(options, 1);
     TEST_CHECK(sentry_options_get_enable_app_hang_flamegraphs(options));
@@ -439,9 +437,6 @@ SENTRY_TEST(app_hang_flamegraph_options)
     sentry_options_set_app_hang_sampling_interval(options, 1);
     TEST_CHECK_INT_EQUAL(sentry_options_get_app_hang_sampling_interval(options),
         SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS);
-    sentry_options_set_app_hang_max_sampling_duration(options, 3000);
-    TEST_CHECK_INT_EQUAL(
-        sentry_options_get_app_hang_max_sampling_duration(options), 3000);
 
     sentry_options_add_in_app_include(options, NULL);
     sentry_options_add_in_app_include(options, "");
@@ -520,7 +515,7 @@ flamegraph_before_send(sentry_value_t event, sentry_hint_t *hint, void *data)
 
 static void
 init_with_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
-    uint64_t max_sampling_ms, sentry__app_hang_stackwalk_fn stackwalk)
+    sentry__app_hang_stackwalk_fn stackwalk)
 {
     memset(result, 0, sizeof(*result));
     sentry__app_hang_latch_reset();
@@ -534,7 +529,6 @@ init_with_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
     sentry_options_set_enable_app_hang_flamegraphs(options, 1);
     sentry_options_set_app_hang_sampling_threshold(options, 10);
     sentry_options_set_app_hang_sampling_interval(options, 10);
-    sentry_options_set_app_hang_max_sampling_duration(options, max_sampling_ms);
     sentry_init(options);
 }
 
@@ -550,15 +544,16 @@ wait_for_event(flamegraph_result_t *result, int max_ms, bool heartbeat)
     }
 }
 
-SENTRY_TEST(app_hang_flamegraph_at_max_duration)
+SENTRY_TEST(app_hang_flamegraph_at_timeout)
 {
 #if !SENTRY_APP_HANG_CAN_SAMPLE
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 50, 100, fake_stackwalk);
+    init_with_flamegraphs(&result, 100, fake_stackwalk);
 
-    // The hang never ends: it is reported once sampling reaches its limit.
+    // Sampled from the threshold (10 ms) and reported at the timeout, while
+    // the hang goes on, as the snapshot is without flamegraphs.
     sentry_app_hang_heartbeat();
     wait_for_event(&result, 5000, false);
 
@@ -569,29 +564,8 @@ SENTRY_TEST(app_hang_flamegraph_at_max_duration)
     TEST_CHECK_STRING_EQUAL(result.content_type, "application/json");
     TEST_CHECK(result.flamegraph_samples >= 2);
     TEST_CHECK(result.hang_ms >= 100);
-
-    sentry_close();
-    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
-}
-
-SENTRY_TEST(app_hang_flamegraph_when_hang_ends)
-{
-#if !SENTRY_APP_HANG_CAN_SAMPLE
-    SKIP_TEST();
-#endif
-    flamegraph_result_t result;
-    init_with_flamegraphs(&result, 50, 10000, fake_stackwalk);
-
-    sentry_app_hang_heartbeat();
-    sleep_ms(150);
-    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
-    // The next heartbeat ends the hang, which is then reported.
-    wait_for_event(&result, 5000, true);
-
-    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 1);
-    TEST_CHECK(result.has_flamegraph);
-    TEST_CHECK(result.flamegraph_samples >= 2);
-    TEST_CHECK(result.hang_ms >= 150);
+    // Not held back until the hang ends, which it never does.
+    TEST_CHECK(result.hang_ms < 2000);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
@@ -603,7 +577,7 @@ SENTRY_TEST(app_hang_flamegraph_drops_short_hang)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 500, 10000, fake_stackwalk);
+    init_with_flamegraphs(&result, 500, fake_stackwalk);
 
     // Sampled, but shorter than the timeout.
     sentry_app_hang_heartbeat();
@@ -621,8 +595,8 @@ SENTRY_TEST(app_hang_flamegraph_pause_drops_samples)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    // Without the pause, this hang would be reported after 100 ms of sampling.
-    init_with_flamegraphs(&result, 50, 100, fake_stackwalk);
+    // Without the pause, this hang would be reported at the 100 ms timeout.
+    init_with_flamegraphs(&result, 100, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
     sleep_ms(30);
@@ -647,16 +621,16 @@ failing_then_fake_stackwalk(uint64_t tid, void **ips, size_t max)
     return fake_stackwalk(tid, ips, max);
 }
 
-SENTRY_TEST(app_hang_flamegraph_retries_without_samples)
+SENTRY_TEST(app_hang_flamegraph_waits_for_a_sample)
 {
 #if !SENTRY_APP_HANG_CAN_SAMPLE
     SKIP_TEST();
 #endif
-    // The first sampling run (100 ms, a sample every 10 ms) gets nothing. The
-    // hang is not given up on: the next run samples it and reports it.
+    // No sample works until well past the 50 ms timeout (a sample every
+    // 10 ms). The hang is not given up on: it is reported once one works.
     sentry__atomic_store(&g_failing_stackwalks, 15);
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 50, 100, failing_then_fake_stackwalk);
+    init_with_flamegraphs(&result, 50, failing_then_fake_stackwalk);
 
     sentry_app_hang_heartbeat();
     wait_for_event(&result, 5000, false);
@@ -676,11 +650,12 @@ SENTRY_TEST(app_hang_flamegraph_close_stops_sampling)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 50, 60000, fake_stackwalk);
+    init_with_flamegraphs(&result, 60000, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
     sleep_ms(100);
-    // Sampling would run for a minute: closing must not wait for it.
+    // Sampling would run until the one-minute timeout: closing must not wait
+    // for it.
     const uint64_t start = sentry__monotonic_time();
     sentry_close();
     TEST_CHECK(sentry__monotonic_time() - start < 2000);
@@ -697,7 +672,7 @@ SENTRY_TEST(app_hang_flamegraph_end_to_end)
     // test executable, which is in-app.
     flamegraph_result_t result;
     sentry__atomic_store(&g_keep_spinning, 1);
-    init_with_flamegraphs(&result, 50, 200, NULL);
+    init_with_flamegraphs(&result, 200, NULL);
 
     sentry_threadid_t t;
     sentry__thread_spawn(&t, spinner, NULL);
