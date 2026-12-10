@@ -555,6 +555,10 @@ check_memory_context(sentry_envelope_t *envelope, void *data)
         TEST_CHECK_UINT64_EQUAL(memory_size, 0);
         TEST_CHECK_UINT64_EQUAL(free_memory, 1);
         TEST_CHECK_UINT64_EQUAL(app_memory, 0);
+    } else if (*called == 2) {
+        TEST_CHECK_UINT64_EQUAL(free_memory, 2);
+        TEST_CHECK(memory_size > 0);
+        TEST_CHECK(app_memory > 0);
     } else {
         TEST_CHECK(free_memory > 1);
         TEST_CHECK(memory_size >= free_memory);
@@ -586,6 +590,14 @@ SENTRY_TEST(memory_context)
 
     sentry_capture_event(sentry_value_new_event());
 
+    sentry_value_t event = sentry_value_new_event();
+    sentry_value_t contexts = sentry_value_new_object();
+    device = sentry_value_new_object();
+    sentry_value_set_by_key(device, "free_memory", sentry_value_new_uint64(2));
+    sentry_value_set_by_key(contexts, "device", device);
+    sentry_value_set_by_key(event, "contexts", contexts);
+    sentry_capture_event(event);
+
     sentry_transaction_context_t *tx_ctx
         = sentry_transaction_context_new("tx", "op");
     sentry_transaction_t *tx
@@ -593,6 +605,6 @@ SENTRY_TEST(memory_context)
     sentry_transaction_finish(tx);
 
     sentry_close();
-    TEST_CHECK_INT_EQUAL(called, 2);
+    TEST_CHECK_INT_EQUAL(called, 3);
 #endif
 }
