@@ -37,7 +37,7 @@ can_sample = sys.platform == "linux" and not is_wine
 is_musl = sys.platform == "linux" and platform.libc_ver()[0] != "glibc"
 
 # Under valgrind, one sample can take most of the sampling window (as in the
-# `app_hang_flamegraph_end_to_end` unit test).
+# `app_hang_flamegraph_end_to_end` unit test), so the tests accept one.
 min_samples = 1 if is_valgrind else 2
 
 EXE = "sentry_test_integration"
@@ -239,7 +239,7 @@ def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
     assert waiting.result
 
     # Sampling ran until the crash.
-    assert interrupted_count(stdout) >= 2
+    assert interrupted_count(stdout) >= min_samples
 
     envelopes = received_envelopes(httpserver)
     assert not app_hang_events(envelopes)
@@ -272,7 +272,7 @@ def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     ).stdout
     elapsed = time.monotonic() - started
 
-    assert interrupted_count(stdout) >= 2
+    assert interrupted_count(stdout) >= min_samples
     # The hang lasts 3 s; waiting for the timeout would take a minute.
     assert elapsed < 30
     assert not app_hang_events(received_envelopes(httpserver))
