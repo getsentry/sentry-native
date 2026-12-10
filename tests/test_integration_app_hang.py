@@ -15,6 +15,7 @@ from .conditions import (
     has_http,
     has_native,
     is_qemu,
+    is_valgrind,
     is_wine,
 )
 
@@ -34,6 +35,10 @@ can_sample = sys.platform == "linux" and not is_wine
 # libunwind can't unwind past musl's system call wrappers, so a thread hung in
 # `nanosleep` is sampled with libc frames only.
 is_musl = sys.platform == "linux" and platform.libc_ver()[0] != "glibc"
+
+# Under valgrind, one sample can take most of the sampling window (as in the
+# `app_hang_flamegraph_end_to_end` unit test).
+min_samples = 1 if is_valgrind else 2
 
 EXE = "sentry_test_integration"
 FLAMEGRAPH_TYPE = "event.flamegraph"
@@ -132,7 +137,7 @@ def test_app_hang_flamegraph_http(cmake, httpserver):
         env=env,
         stdout=subprocess.PIPE,
     ).stdout
-    assert interrupted_count(stdout) >= 2
+    assert interrupted_count(stdout) >= min_samples
 
     hangs = app_hang_events(received_envelopes(httpserver))
     assert len(hangs) == 1
@@ -155,7 +160,7 @@ def test_app_hang_flamegraph_http(cmake, httpserver):
     assert len(flamegraph["trees"]) == 1
     # Relay rejects a numeric thread ID.
     assert isinstance(flamegraph["trees"][0]["thread_id"], str)
-    assert total_samples(flamegraph) >= 2
+    assert total_samples(flamegraph) >= min_samples
     # The main executable is in-app.
     if not is_musl:
         assert any(
