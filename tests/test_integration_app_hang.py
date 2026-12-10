@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -8,7 +9,14 @@ import time
 import pytest
 
 from . import Envelope, make_dsn, run, run_crash
-from .conditions import has_breakpad, has_crashpad, has_http, has_native, is_qemu
+from .conditions import (
+    has_breakpad,
+    has_crashpad,
+    has_http,
+    has_native,
+    is_qemu,
+    is_wine,
+)
 
 # The watchdog samples the hung thread from another thread, with a signal on
 # Linux. qemu-user does not deliver thread-directed signals faithfully, as in
@@ -19,8 +27,13 @@ pytestmark = [
 ]
 
 # Where hangs are sampled into a flamegraph (`SENTRY_APP_HANG_CAN_SAMPLE`):
-# Linux without Android, and the tests do not run on Android with http.
-can_sample = sys.platform == "linux"
+# Linux without Android, and the tests do not run on Android with http. Under
+# Wine, Python runs on Linux but the executable is a Windows build.
+can_sample = sys.platform == "linux" and not is_wine
+
+# libunwind can't unwind past musl's system call wrappers, so a thread hung in
+# `nanosleep` is sampled with libc frames only.
+is_musl = sys.platform == "linux" and platform.libc_ver()[0] != "glibc"
 
 EXE = "sentry_test_integration"
 FLAMEGRAPH_TYPE = "event.flamegraph"
@@ -144,10 +157,11 @@ def test_app_hang_flamegraph_http(cmake, httpserver):
     assert isinstance(flamegraph["trees"][0]["thread_id"], str)
     assert total_samples(flamegraph) >= 2
     # The main executable is in-app.
-    assert any(
-        frame.get("in_app") and frame.get("package", "").endswith(EXE)
-        for frame in flamegraph["frames"]
-    )
+    if not is_musl:
+        assert any(
+            frame.get("in_app") and frame.get("package", "").endswith(EXE)
+            for frame in flamegraph["frames"]
+        )
     assert flamegraph["debug_meta"]["images"]
 
 
