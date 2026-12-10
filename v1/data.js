@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796899136840,
+  "lastUpdate": 1796899494085,
   "repoUrl": "https://github.com/getsentry/sentry-native",
   "entries": {
     "Linux": [
@@ -117484,6 +117484,306 @@ window.BENCHMARK_DATA = {
             "range": "logarithmic",
             "unit": "ms",
             "extra": "Min 0.017ms\nMax 0.017ms\nMean 0.017ms\nMedian 0.017ms\nCPU 0.017ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jpnurmi@gmail.com",
+            "name": "J-P Nurmi",
+            "username": "jpnurmi"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "398aff9a313dbff194126f86eda2e8f6e8649cfd",
+          "message": "ci: fix GCC and MSVC analyzer jobs (#2379)\n\n* chore(native): Suppress `dup2` analyzer false positive\n\nGCC 14 `-fanalyzer` flags the `dup2()` calls that point the closed\nstandard streams at `/dev/null`:\n\n```\n/home/runner/work/sentry-native/sentry-native/src/backends/native/sentry_crash_daemon.c:5090:13: warning: ‘dup2’ on possibly invalid file descriptor ‘0’ [-Wanalyzer-fd-use-without-check]\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193072875\n\n`dup2()` accepts a closed descriptor as its target. GCC 13 added the\nwarning, so the pragma skips older GCC and clang.\n\n* fix(sync): `CreateThread` failure detection\n\n`CreateThread()` returns `NULL` on failure, but `sentry__thread_spawn()`\nchecks for `INVALID_HANDLE_VALUE`, so a failed spawn reports success\nand the batcher and the inproc handler join and close a `NULL` handle:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\sentry_backend_inproc.c(952): warning C6387: 'g_handler_thread' could be '0':  this does not adhere to the specification for the function 'WaitForSingleObject'. : Lines: 923, 927, 928, 929, 931, 937, 939, 946, 947, 950, 951, 952\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\sentry_backend_inproc.c(953): warning C6387: '*&g_handler_thread' could be '0':  this does not adhere to the specification for the function 'CloseHandle'. See line 952 for an earlier location where this can occur: Lines: 923, 927, 928, 929, 931, 937, 939, 946, 947, 950, 951, 952, 953\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_batcher.c(816): warning C6387: 'batcher->batching_thread' could be '0':  this does not adhere to the specification for the function 'WaitForSingleObject'. : Lines: 798, 804, 807, 812, 816\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nReport the failure and reset the handle to `INVALID_HANDLE_VALUE`,\nwhich `sentry__thread_free()` skips.\n\nRef: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createthread\n\n* fix(unwinder): dbghelp crash on `sentry_unwind_stack()` with an address\n\n`sentry_unwind_stack(addr, ...)` passes a `NULL` `uctx`, which the\ndbghelp unwinder dereferences whenever `addr` is set:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\unwinder\\sentry_unwinder_dbghelp.c(131): warning C6011: Dereferencing NULL pointer 'uctx'. : Lines: 20, 47, 129, 131\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nReturn no frames instead, as the libunwind unwinder does. `sentry.h`\ndocuments that unwinding from an address is not supported on all\nplatforms.\n\n* chore: `GetModuleHandle` analyzer false positive\n\nMSVC `/analyze` flags the `GetModuleHandle(\"kernel32.dll\")` lookups for\n`GetProcAddress()`:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\native\\sentry_crash_daemon.c(3153): warning C6387: 'GetModuleHandleW(L\"kernel32.dll\")' could be '0':  this does not adhere to the specification for the function 'GetProcAddress'. : Lines: 3149, 3150, 3152, 3153\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_sync.c(39): warning C6387: 'GetModuleHandleA(\"kernel32.dll\")' could be '0':  this does not adhere to the specification for the function 'GetProcAddress'. : Lines: 39, 33, 39\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_thread_stackwalk_windows.c(75): warning C6387: 'GetModuleHandleW(L\"kernel32.dll\")' could be '0':  this does not adhere to the specification for the function 'GetProcAddress'. : Lines: 71, 72, 74, 75\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\n`kernel32.dll` is loaded into every Windows process. Check the handle\nlike the other `kernel32.dll` lookups do.\n\n* chore(native): `crash_ctx` analyzer false positive\n\nMSVC `/analyze` assumes `walk_stack_with_dbghelp()` gets a `NULL`\n`crash_ctx` because an earlier condition checks it:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\native\\sentry_crash_daemon.c(2829): warning C6011: Dereferencing NULL pointer 'crash_ctx'. : Lines: 2726, 2728, 2735, 2739, 2740, 2741, 2785, 2789, 2790, 2791, 2793, 2795, 2796, 2797, 2798, 2823, 2824, 2825, 2827, 2829\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nIts only caller passes the crash context it already dereferences.\nCheck it the same way in the `symbolize_stacktraces` condition.\n\n* chore: Suppress stack size analyzer warnings\n\nMSVC `/analyze` warns about functions that use more than 16 KB of\nstack:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\native\\sentry_crash_daemon.c(3065): warning C6262: Function uses '16704' bytes of stack.  Consider moving some data to heap.\nD:\\a\\sentry-native\\sentry-native\\src\\transports\\sentry_http_transport_winhttp.c(199): warning C6262: Function uses '66164' bytes of stack.  Consider moving some data to heap.\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nThe module handle array and the 64 KB upload chunk fit the default\n1 MB thread stack.\n\n* chore: string builder analyzer false positive\n\nMSVC `/analyze` assumes `sentry__stringbuilder_append_buf()` writes\nthrough a `NULL` `sb->buf`:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_string.h(56): warning C6011: Dereferencing NULL pointer 'sb->buf'. : Lines: 37, 41, 42, 43, 44, 45, 52, 53, 56\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\n`sentry__stringbuilder_reserve()` sets `sb->buf` whenever it returns\nnon-`NULL`. Write the terminator through the local `buf` instead.\n\n* chore(crashpad): Suppress nothrow `new` analyzer false positive\n\nMSVC `/analyze` assumes `new (std::nothrow) crashpad_state_t {}`\ninitializes a `NULL` allocation:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\sentry_backend_crashpad.cpp(1455): warning C28182: Dereferencing NULL pointer. 'Temp_value_#1415' contains the same NULL value as 'new(1*232, nothrow)' did. See line 0 for an earlier location where this can occur: Lines: 1450, 1451, 1455\nD:\\a\\sentry-native\\sentry-native\\src\\backends\\sentry_backend_crashpad.cpp(1455): warning C28182: Dereferencing NULL pointer. 'Temp_value_#1416' contains the same NULL value as 'new(1*232, nothrow)' did. See line 0 for an earlier location where this can occur: Lines: 1450, 1451, 1455\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nA non-throwing `new` that returns null skips the initialization.\n\n* chore(logs): Suppress `va_arg` analyzer false positive\n\nMSVC `/analyze` flags the `va_arg()` calls that skip the attributes\nargument without reading it:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_logs.c(419): warning C6269: Possibly incorrect order of operations.\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_logs.c(420): warning C6269: Possibly incorrect order of operations.\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_logs.c(421): warning C6269: Possibly incorrect order of operations.\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nDiscarding the value is intended.\n\n* chore: `list_clone()` analyzer false positive\n\nMSVC `/analyze` assumes `list->len` can change between allocating\n`clone->items` and the loop that reads it:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\sentry_value.c(202): warning C6385: Reading invalid data from 'clone->items':  the readable size is '_Old_4`sizeof(sentry_value_t)*list->len' bytes, but '16' bytes may be read.: Lines: 187, 188, 191, 192, 193, 194, 195, 196, 200, 201, 202, 201, 202\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\n`clone` is a fresh allocation, so writing it leaves `list->len` as is.\nRead the same values from `list->items` instead.\n\n* chore: Suppress `_alloca` analyzer warning\n\nMSVC `/analyze` flags `_alloca()` in `sentry__symbolize()`:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\symbolizer\\sentry_symbolizer_windows.c(29): warning C6255: `_alloca` indicates failure by raising a stack overflow exception.  Consider using _malloca instead.\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nThe allocation has a fixed size of about 4 KB, the same as a local\narray would.\n\n* chore: Suppress `_setmode` analyzer warning\n\nMSVC `/analyze` flags the ignored `_setmode()` result in the stdout\ntransport:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\transports\\sentry_transport_stdout.c(30): warning C6031: Return value ignored: '_setmode'.\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nThe transport has nothing to do if switching to binary mode fails.\n\n* chore(unwinder): Suppress SEH filter analyzer warnings\n\nMSVC `/analyze` flags the constant `EXCEPTION_EXECUTE_HANDLER` filters\naround `RtlLookupFunctionEntry()` and `RtlVirtualUnwind()`:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\unwinder\\sentry_unwinder_dbghelp.c(76): warning C6320: Exception-filter expression is the constant EXCEPTION_EXECUTE_HANDLER. This might mask exceptions that were not intended to be handled.\nD:\\a\\sentry-native\\sentry-native\\src\\unwinder\\sentry_unwinder_dbghelp.c(86): warning C6320: Exception-filter expression is the constant EXCEPTION_EXECUTE_HANDLER. This might mask exceptions that were not intended to be handled.\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\nThe filters stop the walk on any fault from a corrupt frame, as\nintended. `thread_setname()` in `sentry_sync.c` disables the same\nwarning.\n\n* fix: missing `MUST_USE` on the `sentry__filewriter_new()` declaration\n\nThe `sentry__filewriter_new()` definitions are `MUST_USE`, but the\ndeclaration in `sentry_path.h` is not, so callers get no check:\n\n```\nD:\\a\\sentry-native\\sentry-native\\src\\path\\sentry_path_windows.c(783): warning C28301: No annotations for first declaration of 'sentry__filewriter_new'. See d:\\a\\sentry-native\\sentry-native\\src\\sentry_path.h(296).\n```\nhttps://github.com/getsentry/sentry-native/actions/runs/47376437910/job/145193073167\n\n`sentry_path.h` cannot include `sentry_core.h`, which reaches it\nthrough `sentry_value.h` and `sentry_json.h`, so `MUST_USE` moves to\n`sentry_boot.h`.\n\n* ci: fix GCC and MSVC analyzer jobs\n\nThe GCC and MSVC analyzer jobs ran the whole test suite with\n`-fanalyzer` or `/analyze`, which made them slow and flaky, and their\nfindings were build log warnings that pytest-xdist workers hide.\n\nMove both into an `analyze` matrix with CodeChecker. Each entry builds\n`sentry` once per backend and fails on findings outside\n`.codechecker-ignore`:\n\n```sh\npython scripts/run-analyzer.py codechecker\npython scripts/run-analyzer.py gcc\npython scripts/run-analyzer.py msvc\n```",
+          "timestamp": "2026-12-10T11:36:19+01:00",
+          "tree_id": "5e4e01c42e5d780b3d61a334e286c9959db559ac",
+          "url": "https://github.com/getsentry/sentry-native/commit/398aff9a313dbff194126f86eda2e8f6e8649cfd"
+        },
+        "date": 1796899447314,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "SDK init (inproc)",
+            "value": 1.0350329999937458,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.981ms\nMax 1.071ms\nMean 1.021ms\nStdDev 0.039ms\nMedian 1.035ms\nCPU 0.970ms"
+          },
+          {
+            "name": "SDK init (breakpad)",
+            "value": 0.992074999999204,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.969ms\nMax 1.085ms\nMean 1.014ms\nStdDev 0.052ms\nMedian 0.992ms\nCPU 1.013ms"
+          },
+          {
+            "name": "SDK init (crashpad)",
+            "value": 3.887343999991799,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 3.758ms\nMax 4.011ms\nMean 3.897ms\nStdDev 0.113ms\nMedian 3.887ms\nCPU 1.998ms"
+          },
+          {
+            "name": "SDK init (native)",
+            "value": 2.8853560000356993,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 2.804ms\nMax 2.934ms\nMean 2.866ms\nStdDev 0.058ms\nMedian 2.885ms\nCPU 1.773ms"
+          },
+          {
+            "name": "Backend startup (inproc)",
+            "value": 0.138699999979508,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.134ms\nMax 0.144ms\nMean 0.139ms\nStdDev 0.004ms\nMedian 0.139ms\nCPU 0.088ms"
+          },
+          {
+            "name": "Backend startup (breakpad)",
+            "value": 0.034815999981674395,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.034ms\nMax 0.038ms\nMean 0.036ms\nStdDev 0.002ms\nMedian 0.035ms\nCPU 0.034ms"
+          },
+          {
+            "name": "Backend startup (crashpad)",
+            "value": 2.4798829999781447,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 2.456ms\nMax 2.664ms\nMean 2.545ms\nStdDev 0.105ms\nMedian 2.480ms\nCPU 0.835ms"
+          },
+          {
+            "name": "Backend startup (native)",
+            "value": 1.8522479999774077,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 1.758ms\nMax 2.155ms\nMean 1.883ms\nStdDev 0.158ms\nMedian 1.852ms\nCPU 0.786ms"
+          },
+          {
+            "name": "Tags (inproc)",
+            "value": 0.004717483999968408,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Tags (breakpad)",
+            "value": 0.004709408999985953,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Tags (crashpad)",
+            "value": 0.0046994690000019546,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Tags (native)",
+            "value": 0.006770216999996137,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.007ms\nMax 0.007ms\nMean 0.007ms\nMedian 0.007ms\nCPU 0.007ms"
+          },
+          {
+            "name": "Breadcrumbs (inproc)",
+            "value": 0.0005654389999563136,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.001ms\nMax 0.001ms\nMean 0.001ms\nMedian 0.001ms\nCPU 0.001ms"
+          },
+          {
+            "name": "Breadcrumbs (breakpad)",
+            "value": 0.000537836999967567,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.001ms\nMax 0.001ms\nMean 0.001ms\nMedian 0.001ms\nCPU 0.001ms"
+          },
+          {
+            "name": "Breadcrumbs (crashpad)",
+            "value": 0.008173735000013949,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.008ms\nMax 0.008ms\nMean 0.008ms\nMedian 0.008ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Breadcrumbs (native)",
+            "value": 0.004124713000010161,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.002ms"
+          },
+          {
+            "name": "Logs (1 thread)",
+            "value": 0.008009374999673469,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.008ms\nMax 0.008ms\nMean 0.008ms\nMedian 0.008ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Logs (8 threads)",
+            "value": 0.011151691406086073,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.011ms\nMax 0.011ms\nMean 0.011ms\nMedian 0.011ms\nCPU 0.011ms"
+          },
+          {
+            "name": "Logs (16 threads)",
+            "value": 0.021363683593622618,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.021ms\nMax 0.021ms\nMean 0.021ms\nMedian 0.021ms\nCPU 0.011ms"
+          },
+          {
+            "name": "Logs (32 threads)",
+            "value": 0.03890944042989064,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.039ms\nMax 0.039ms\nMean 0.039ms\nMedian 0.039ms\nCPU 0.010ms"
+          },
+          {
+            "name": "Metrics (1 thread)",
+            "value": 0.006956468748597899,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.007ms\nMax 0.007ms\nMean 0.007ms\nMedian 0.007ms\nCPU 0.007ms"
+          },
+          {
+            "name": "Metrics (8 threads)",
+            "value": 0.008590894531090854,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.009ms\nMax 0.009ms\nMean 0.009ms\nMedian 0.009ms\nCPU 0.009ms"
+          },
+          {
+            "name": "Metrics (16 threads)",
+            "value": 0.00814751562472349,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.008ms\nMax 0.008ms\nMean 0.008ms\nMedian 0.008ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Metrics (32 threads)",
+            "value": 0.008066503906334344,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.008ms\nMax 0.008ms\nMean 0.008ms\nMedian 0.008ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Library size (inproc)",
+            "value": 651824,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 651824b"
+          },
+          {
+            "name": "Library size (breakpad)",
+            "value": 781752,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 781752b"
+          },
+          {
+            "name": "Library size (crashpad)",
+            "value": 1071368,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 1071368b"
+          },
+          {
+            "name": "Library size (native)",
+            "value": 679040,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 679040b"
+          },
+          {
+            "name": "Stack usage (inproc)",
+            "value": 6760,
+            "unit": "bytes",
+            "extra": "Peak 6760b, Segments 2"
+          },
+          {
+            "name": "Stack usage (breakpad)",
+            "value": 5576,
+            "unit": "bytes",
+            "extra": "Peak 5576b, Segments 1"
+          },
+          {
+            "name": "Stack usage (crashpad)",
+            "value": 2088,
+            "unit": "bytes",
+            "extra": "Peak 2088b, Segments 1"
+          },
+          {
+            "name": "Stack usage (native)",
+            "value": 5864,
+            "unit": "bytes",
+            "extra": "Peak 5864b, Segments 1"
+          },
+          {
+            "name": "Contexts (inproc)",
+            "value": 0.0055773700000827375,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.006ms\nMax 0.006ms\nMean 0.006ms\nMedian 0.006ms\nCPU 0.006ms"
+          },
+          {
+            "name": "Contexts (breakpad)",
+            "value": 0.005011975000002167,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Contexts (crashpad)",
+            "value": 0.0051485999999840715,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Contexts (native)",
+            "value": 0.010087028000043574,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.010ms\nMax 0.010ms\nMean 0.010ms\nMedian 0.010ms\nCPU 0.010ms"
+          },
+          {
+            "name": "Scope apply (event, 10 frames)",
+            "value": 0.021626315999924373,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.022ms\nMax 0.022ms\nMean 0.022ms\nMedian 0.022ms\nCPU 0.022ms"
+          },
+          {
+            "name": "Scope apply (event, 256 frames)",
+            "value": 0.030191772002922335,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.030ms\nMax 0.030ms\nMean 0.030ms\nMedian 0.030ms\nCPU 0.030ms"
+          },
+          {
+            "name": "Scope apply (transaction, 100 spans)",
+            "value": 0.021400133997985904,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.021ms\nMax 0.021ms\nMean 0.021ms\nMedian 0.021ms\nCPU 0.021ms"
+          },
+          {
+            "name": "Scope apply (transaction, 1000 spans)",
+            "value": 0.02135581200013803,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.021ms\nMax 0.021ms\nMean 0.021ms\nMedian 0.021ms\nCPU 0.021ms"
           }
         ]
       }
