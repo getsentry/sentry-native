@@ -669,10 +669,11 @@ SENTRY_TEST(app_hang_flamegraph_end_to_end)
     SKIP_TEST();
 #endif
     // The real stackwalker on a spinning thread: the samples land in this
-    // test executable, which is in-app.
+    // test executable, which is in-app. The 500 ms timeout leaves room for
+    // slow samples under sanitizers (about 49 at the 10 ms interval).
     flamegraph_result_t result;
     sentry__atomic_store(&g_keep_spinning, 1);
-    init_with_flamegraphs(&result, 200, NULL);
+    init_with_flamegraphs(&result, 500, NULL);
 
     sentry_threadid_t t;
     sentry__thread_spawn(&t, spinner, NULL);
