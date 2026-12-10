@@ -100,7 +100,7 @@
 
 - [nmandelblit](https://github.com/nmandelblit)
 
-## Unreleased
+## 0.17.8
 
 **Features**:
 
@@ -112,6 +112,7 @@
 - Crashpad/macOS: `crashpad_handler` and the Crashpad client no longer link `ApplicationServices`, `CoreGraphics` and `CoreText`, which Apple considers unsafe in daemons. ([crashpad#182](https://github.com/getsentry/crashpad/pull/182), [mini_chromium#9](https://github.com/getsentry/mini_chromium/pull/9))
 - Crashpad: upload a crash report that arrives while the handler is still busy, instead of leaving it pending for the next app start. ([crashpad#184](https://github.com/getsentry/crashpad/pull/184))
 - Windows: include modules with NT namespace paths, such as hotpatch images, in the module list instead of logging `LoadLibraryExW failed` errors. ([#2381](https://github.com/getsentry/sentry-native/pull/2381))
+- Linux: read module IDs without mapping the whole file, which dropped large modules in 32-bit processes. ([#2399](https://github.com/getsentry/sentry-native/pull/2399))
 
 **Thank you**:
 

@@ -118,33 +118,6 @@ SENTRY_TEST(elf_metadata_section)
 #endif
 }
 
-SENTRY_TEST(mmap_file_closes_fd_zero_on_failure)
-{
-#if !defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
-    SKIP_TEST();
-#else
-    char tmp_path[] = "/tmp/sentry-native-mmap-XXXXXX";
-    int tmp_fd = mkstemp(tmp_path);
-    TEST_ASSERT(tmp_fd >= 0);
-    close(tmp_fd);
-
-    int saved_stdin = dup(STDIN_FILENO);
-    TEST_ASSERT(saved_stdin >= 0);
-    close(STDIN_FILENO);
-
-    sentry_mmap_t mmap = { 0 };
-    bool mapped = sentry__mmap_file(&mmap, tmp_path);
-    int fd_flags = fcntl(STDIN_FILENO, F_GETFD);
-
-    dup2(saved_stdin, STDIN_FILENO);
-    close(saved_stdin);
-    unlink(tmp_path);
-
-    TEST_CHECK(!mapped);
-    TEST_CHECK(fd_flags == -1);
-#endif
-}
-
 SENTRY_TEST(procmaps_parser)
 {
 #if !defined(SENTRY_PLATFORM_LINUX) || __SIZEOF_POINTER__ != 8
@@ -298,6 +271,72 @@ SENTRY_TEST(build_id_parser)
 
     parse_elf_and_check_code_and_build_id("../fixtures/libstdc++.so", NULL,
         "7fa824da-38f1-b87c-04df-718fda64990c");
+#endif
+}
+
+#ifdef SENTRY_PLATFORM_LINUX
+static void
+read_elf_file_and_check_code_and_build_id(const char *rel_elf_path,
+    const char *expected_code_id, const char *expected_debug_id)
+{
+    sentry_path_t *path = sentry__path_from_str(__FILE__);
+    sentry_path_t *dir = sentry__path_dir(path);
+    sentry__path_free(path);
+
+    sentry_path_t *elf_path = sentry__path_join_str(dir, rel_elf_path);
+    size_t file_size = 0;
+    char *buf = sentry__path_read_to_buffer(elf_path, &file_size);
+    sentry__path_free(elf_path);
+    sentry__path_free(dir);
+
+    // store the ELF at an offset, like a library inside an APK
+    char tmp_path[] = "/tmp/sentry-native-elf-XXXXXX";
+    sentry_module_t module = { 0 };
+    module.is_file = true;
+    module.fd = mkstemp(tmp_path);
+    module.offset_in_inode = 4096;
+    TEST_ASSERT(module.fd >= 0);
+    TEST_ASSERT(pwrite(module.fd, buf, file_size, 4096) == (ssize_t)file_size);
+    sentry_free(buf);
+
+    sentry_value_t value = sentry_value_new_object();
+    TEST_CHECK(sentry__procmaps_read_ids_from_elf(value, &module));
+    close(module.fd);
+    unlink(tmp_path);
+
+    if (expected_code_id) {
+        TEST_CHECK_STRING_EQUAL(
+            sentry_value_as_string(sentry_value_get_by_key(value, "code_id")),
+            expected_code_id);
+    } else {
+        TEST_CHECK(
+            sentry_value_is_null(sentry_value_get_by_key(value, "code_id")));
+    }
+
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(value, "debug_id")),
+        expected_debug_id);
+
+    sentry_value_decref(value);
+}
+#endif
+
+SENTRY_TEST(build_id_from_file)
+{
+#if !defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+    SKIP_TEST();
+#else
+    read_elf_file_and_check_code_and_build_id("../fixtures/with-buildid.so",
+        "1c304742f114215453a8a777f6cdb3a2b8505e11",
+        "4247301c-14f1-5421-53a8-a777f6cdb3a2");
+
+    read_elf_file_and_check_code_and_build_id(
+        "../fixtures/without-buildid-phdr.so",
+        "1c304742f114215453a8a777f6cdb3a2b8505e11",
+        "4247301c-14f1-5421-53a8-a777f6cdb3a2");
+
+    read_elf_file_and_check_code_and_build_id("../fixtures/without-buildid.so",
+        NULL, "29271919-a2ef-129d-9aac-be85a0948d9c");
 #endif
 }
 
