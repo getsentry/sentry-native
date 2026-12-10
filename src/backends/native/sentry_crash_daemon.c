@@ -4879,6 +4879,8 @@ android_cleanup_pending_crash_daemon(
     if (daemon->options) {
         if (daemon->options->transport && !daemon->transport_shutdown) {
             sentry__transport_shutdown(daemon->options->transport, 0);
+            sentry__transport_dump_queue(
+                daemon->options->transport, daemon->options->run);
         }
         sentry_options_free(daemon->options);
     }
