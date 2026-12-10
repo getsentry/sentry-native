@@ -455,7 +455,6 @@ init_scope(sentry_scope_t *scope, sentry_scope_data_t *data)
     scope->num_observers = 0;
     scope->is_notifying = 0;
     scope->pending_flush = false;
-    scope->flush_func = NULL;
     scope->state = NULL;
     scope->parent = NULL;
     sentry__mutex_init(&scope->observers_lock);
@@ -715,19 +714,15 @@ flush_scope(sentry_scope_t *scope)
     if (scope->pending_flush && !scope->is_notifying
         && (!access || !access->write)) {
         scope->pending_flush = false;
-        if (scope->flush_func) {
-            scope->flush_func(scope);
+        size_t end = begin_scope_notify(scope);
+        for (size_t i = 0; i < end && i < scope->num_observers; i++) {
+            sentry_scope_observer_t *observer = scope->observers[i];
+            if (observer && observer->flush) {
+                observer->flush(observer->data);
+            }
         }
+        end_scope_notify(scope);
     }
-    sentry__mutex_unlock(&scope->observers_lock);
-}
-
-void
-sentry__scope_set_flush_func(
-    sentry_scope_t *scope, void (*func)(sentry_scope_t *scope))
-{
-    sentry__mutex_lock(&scope->observers_lock);
-    scope->flush_func = func;
     sentry__mutex_unlock(&scope->observers_lock);
 }
 
