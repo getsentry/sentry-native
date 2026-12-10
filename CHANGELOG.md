@@ -29,6 +29,7 @@
 - Apple: fix duplicate modules after re-initializing the SDK. ([#2373](https://github.com/getsentry/sentry-native/pull/2373))
 - Fix `DivideByZeroException` handling and stack overflow capture in .NET apps with `CHAIN_AT_START`. ([#2369](https://github.com/getsentry/sentry-native/pull/2369), [#2370](https://github.com/getsentry/sentry-native/pull/2370))
 - Native: fix signal chaining with `CHAIN_AT_START` in .NET JIT apps. ([#2364](https://github.com/getsentry/sentry-native/pull/2364))
+- Windows: support `SENTRY_THREAD_STACKWALK_MODE_ALL` for app-hang events on x86. ([#2387](https://github.com/getsentry/sentry-native/pull/2387))
 - Native: respect `logger_level` in the crash daemon log. ([#2391](https://github.com/getsentry/sentry-native/pull/2391))
 
 ## 1.0.0-beta.2
