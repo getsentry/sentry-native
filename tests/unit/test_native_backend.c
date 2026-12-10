@@ -1552,7 +1552,7 @@ SENTRY_TEST(native_stall)
         sleep_ms(1);
     }
     sentry__path_free(log_path);
-    TEST_CHECK(started);
+    TEST_ASSERT(started);
     stall_step("ready");
 
     if (crash) {
