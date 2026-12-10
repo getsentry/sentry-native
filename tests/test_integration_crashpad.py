@@ -1033,7 +1033,8 @@ def test_crashpad_retry(cmake, httpserver, unreachable_dsn):
         for p in psutil.process_iter(["cmdline"])
         if any(database in arg for arg in p.info["cmdline"] or [])
     ]
-    psutil.wait_procs(handlers, timeout=10)
+    _, alive = psutil.wait_procs(handlers, timeout=10)
+    assert not alive
 
     # don't rmtree here, we don't want to be isolated (example should pick up previous crash from .sentry-native DB)
     # we also sleep to give Crashpad enough time to handle the previous crash
