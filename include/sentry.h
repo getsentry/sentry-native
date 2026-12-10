@@ -3463,11 +3463,11 @@ sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts);
  * Without flamegraphs, an app-hang event holds one stack trace of the hung
  * thread, taken when the hang reaches `app_hang_timeout`. With flamegraphs, the
  * watchdog samples the hung thread's stack repeatedly, from the sampling
- * threshold until the hang ends or the maximum sampling duration is reached,
- * and attaches the merged samples to the event as `flamegraph.json` (attachment
- * type `event.flamegraph`). Sentry picks the event's stack trace from it and
- * shows it as a flamegraph. Hangs shorter than `app_hang_timeout` are sampled
- * but not reported.
+ * threshold until `app_hang_timeout`, and attaches the merged samples to the
+ * event as `flamegraph.json` (attachment type `event.flamegraph`). Sentry picks
+ * the event's stack trace from it and shows it as a flamegraph. The event is
+ * sent when the hang reaches `app_hang_timeout`, as without flamegraphs; hangs
+ * that end earlier are sampled but not reported.
  *
  * On Linux, each sample interrupts the hung thread with a signal, so a
  * blocking call such as `nanosleep` or `poll` in that thread may return early
@@ -3487,8 +3487,11 @@ SENTRY_EXPERIMENTAL_API int sentry_options_get_enable_app_hang_flamegraphs(
  * heartbeat before the watchdog starts sampling it. Defaults to 250 ms.
  *
  * Sampling starts before `app_hang_timeout` is reached, so the flamegraph
- * covers the start of the hang. Hangs that end before `app_hang_timeout` are
- * dropped with their samples.
+ * covers the start of the hang, and ends at `app_hang_timeout`. Hangs that end
+ * before `app_hang_timeout` are dropped with their samples.
+ *
+ * Together with `app_hang_timeout` and the interval, this bounds the memory
+ * reserved for the flamegraph when the SDK starts.
  */
 SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_sampling_threshold(
     sentry_options_t *opts, uint64_t threshold_ms);
@@ -3503,19 +3506,6 @@ SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_sampling_interval(
     sentry_options_t *opts, uint64_t interval_ms);
 SENTRY_EXPERIMENTAL_API uint64_t sentry_options_get_app_hang_sampling_interval(
     const sentry_options_t *opts);
-
-/**
- * Sets how long (in milliseconds) the watchdog samples a hang, counted from
- * the first sample. Defaults to 10000 ms. A hang that lasts longer is reported
- * when this duration is reached, with the samples taken so far.
- *
- * Together with the interval, this bounds the memory reserved for the
- * flamegraph when the SDK starts.
- */
-SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_max_sampling_duration(
-    sentry_options_t *opts, uint64_t duration_ms);
-SENTRY_EXPERIMENTAL_API uint64_t
-sentry_options_get_app_hang_max_sampling_duration(const sentry_options_t *opts);
 
 /**
  * Adds a prefix of module (binary) file names that belong to the app, such as

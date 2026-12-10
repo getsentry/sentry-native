@@ -135,7 +135,6 @@ sentry_options_new(void)
     opts->enable_app_hang_flamegraphs = false;
     opts->app_hang_sampling_threshold = 250;
     opts->app_hang_sampling_interval = 50;
-    opts->app_hang_max_sampling_duration = 10000;
     opts->in_app_includes = sentry_value_new_null();
     opts->http_retry = false;
     opts->send_client_reports = true;
@@ -1155,19 +1154,6 @@ uint64_t
 sentry_options_get_app_hang_sampling_interval(const sentry_options_t *opts)
 {
     return opts->app_hang_sampling_interval;
-}
-
-void
-sentry_options_set_app_hang_max_sampling_duration(
-    sentry_options_t *opts, uint64_t duration_ms)
-{
-    opts->app_hang_max_sampling_duration = duration_ms;
-}
-
-uint64_t
-sentry_options_get_app_hang_max_sampling_duration(const sentry_options_t *opts)
-{
-    return opts->app_hang_max_sampling_duration;
 }
 
 void
