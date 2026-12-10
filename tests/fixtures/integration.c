@@ -882,22 +882,21 @@ main(int argc, char **argv)
         sentry_options_set_enable_large_attachments(options, 1);
     }
 
+    // With `app-hang-long-sampling`, the timeout outlasts the hang, so the
+    // hang is still being sampled when the process crashes or exits.
     if (has_arg(argc, argv, "app-hang")) {
         sentry_options_set_enable_app_hang_tracking(options, 1);
-        sentry_options_set_app_hang_timeout(options, 1000);
+        sentry_options_set_app_hang_timeout(options,
+            has_arg(argc, argv, "app-hang-long-sampling") ? 60000 : 1000);
     }
 
-    // Sample the hang into a flamegraph, quickly. With `app-hang-flamegraph`
-    // the hang is sent once sampling reaches 1.5 s, while still hung. With
-    // `app-hang-long-sampling` sampling outlasts the hang, so it is still
-    // running when the process crashes or exits.
+    // Sample the hang into a flamegraph, quickly: from 50 ms until the
+    // timeout, when the hang is sent while still hung.
     if (has_arg(argc, argv, "app-hang-flamegraph")
         || has_arg(argc, argv, "app-hang-long-sampling")) {
         sentry_options_set_enable_app_hang_flamegraphs(options, 1);
         sentry_options_set_app_hang_sampling_threshold(options, 50);
         sentry_options_set_app_hang_sampling_interval(options, 20);
-        sentry_options_set_app_hang_max_sampling_duration(options,
-            has_arg(argc, argv, "app-hang-long-sampling") ? 60000 : 1500);
     }
 
     if (has_arg(argc, argv, "attach-stacktrace")) {

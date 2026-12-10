@@ -119,8 +119,8 @@ def test_app_hang_http(cmake, httpserver):
 
 @pytest.mark.skipif(not can_sample, reason="hang sampling is Linux only")
 def test_app_hang_flamegraph_http(cmake, httpserver):
-    """With flamegraphs, the hung thread is sampled until the maximum sampling
-    duration and the hang is sent with a flamegraph instead of a stack."""
+    """With flamegraphs, the hung thread is sampled until the timeout, when
+    the hang is sent, still hung, with a flamegraph instead of a stack."""
     tmp_path = cmake([EXE], {"SENTRY_BACKEND": "none"})
     httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
@@ -140,9 +140,9 @@ def test_app_hang_flamegraph_http(cmake, httpserver):
     exc = app_hang_exception(event)
     # Sentry picks the stack from the flamegraph.
     assert "stacktrace" not in exc
-    # Sent at the maximum sampling duration (1.5 s), while still hung.
+    # Sent at the timeout (1 s), while still hung: the hang lasts 3 s.
     hang_ms = int(re.search(r"(\d+) ms", exc["value"]).group(1))
-    assert hang_ms >= 1500
+    assert 1000 <= hang_ms < 3000
 
     items = flamegraph_items(envelope)
     assert len(items) == 1
@@ -252,7 +252,7 @@ def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
 @pytest.mark.skipif(not can_sample, reason="hang sampling is Linux only")
 def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     """Closing the SDK while a hang is being sampled doesn't wait for sampling
-    to finish (here up to 60 s) and drops the samples."""
+    to finish (here until the 60 s timeout) and drops the samples."""
     tmp_path = cmake([EXE], {"SENTRY_BACKEND": "none"})
     httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
@@ -268,6 +268,6 @@ def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     elapsed = time.monotonic() - started
 
     assert interrupted_count(stdout) >= 2
-    # The hang lasts 3 s; waiting for sampling would take a minute.
+    # The hang lasts 3 s; waiting for the timeout would take a minute.
     assert elapsed < 30
     assert not app_hang_events(received_envelopes(httpserver))
