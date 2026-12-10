@@ -115,8 +115,7 @@ def get_cflags(extra_cflags=None):
     Returns compiler flags (CFLAGS/CXXFLAGS) for the build.
 
     This handles:
-    - MSVC parallel builds, warnings as errors, and code analysis
-    - GCC analyzer
+    - MSVC parallel builds and warnings as errors
 
     Args:
         extra_cflags: Additional flags to include
@@ -126,11 +125,6 @@ def get_cflags(extra_cflags=None):
     if sys.platform == "win32" and not os.environ.get("TEST_MINGW"):
         cpus = os.cpu_count()
         cflags.append("/WX /MP{}".format(cpus))
-        if "msvc" in os.environ.get("RUN_ANALYZER", ""):
-            cflags.append("/analyze /analyze:WX-")
-
-    if "gcc" in os.environ.get("RUN_ANALYZER", ""):
-        cflags.append("-fanalyzer")
 
     return cflags
 

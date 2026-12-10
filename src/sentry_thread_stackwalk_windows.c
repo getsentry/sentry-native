@@ -67,8 +67,11 @@ get_thread_name(DWORD tid, char *name, size_t name_size)
     static GetThreadDescription_t get_thread_description
         = (GetThreadDescription_t)-1;
     if (get_thread_description == (GetThreadDescription_t)-1) {
-        get_thread_description = (GetThreadDescription_t)GetProcAddress(
-            GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        get_thread_description = kernel32
+            ? (GetThreadDescription_t)GetProcAddress(
+                  kernel32, "GetThreadDescription")
+            : NULL;
     }
 
     name[0] = '\0';

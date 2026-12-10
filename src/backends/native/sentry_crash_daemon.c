@@ -2826,7 +2826,7 @@ walk_stack_with_dbghelp(HANDLE hProcess, DWORD crashed_tid,
 
     const size_t sym_info_size
         = sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(WCHAR);
-    SYMBOL_INFOW *sym_info = crash_ctx->symbolize_stacktraces
+    SYMBOL_INFOW *sym_info = crash_ctx && crash_ctx->symbolize_stacktraces
         ? (SYMBOL_INFOW *)sentry_malloc(sym_info_size)
         : NULL;
 
@@ -3058,6 +3058,10 @@ extract_pdb_info_from_process(HANDLE hProcess, uint64_t module_base,
     return false;
 }
 
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6262) // fits the default 1 MB stack
+#    endif
 /**
  * Capture modules from the crashed process for debug_meta on Windows
  */
@@ -3124,6 +3128,9 @@ capture_modules_from_process(sentry_crash_context_t *ctx)
     SENTRY_DEBUGF("Captured %u modules from process %d", ctx->module_count,
         ctx->crashed_pid);
 }
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
 
 /**
  * Check if thread ID already exists in the threads array
@@ -3150,8 +3157,11 @@ get_thread_name(HANDLE hThread, sentry_thread_context_windows_t *tctx)
     static GetThreadDescription_t get_thread_description
         = (GetThreadDescription_t)-1;
     if (get_thread_description == (GetThreadDescription_t)-1) {
-        get_thread_description = (GetThreadDescription_t)GetProcAddress(
-            GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        get_thread_description = kernel32
+            ? (GetThreadDescription_t)GetProcAddress(
+                  kernel32, "GetThreadDescription")
+            : NULL;
     }
 
     tctx->name[0] = '\0';
@@ -5089,9 +5099,17 @@ sentry__crash_daemon_main(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
         // Open /dev/null for std streams
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) {
+#    if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+// dup2() accepts the closed standard streams as targets
+#        pragma GCC diagnostic push
+#        pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
+#    endif
             dup2(devnull, STDIN_FILENO);
             dup2(devnull, STDOUT_FILENO);
             dup2(devnull, STDERR_FILENO);
+#    if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+#        pragma GCC diagnostic pop
+#    endif
             if (devnull > STDERR_FILENO) {
                 close(devnull);
             }
