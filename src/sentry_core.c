@@ -824,13 +824,14 @@ sentry__capture_event(
             }
             // the Android SDK adds its device context only if none exists
 #ifndef SENTRY_PLATFORM_ANDROID
-            sentry_value_t contexts = sentry__get_memory_context(0);
-            if (sentry__value_merge_objects(
-                    contexts, sentry_value_get_by_key(event, "contexts"))
-                == 0) {
-                sentry_value_set_by_key(event, "contexts", contexts);
+            sentry_value_t memory = sentry__get_memory_context(0);
+            sentry_value_t contexts
+                = sentry_value_get_by_key(event, "contexts");
+            if (sentry_value_is_null(contexts)) {
+                sentry_value_set_by_key(event, "contexts", memory);
             } else {
-                sentry_value_decref(contexts);
+                sentry__value_merge_objects(contexts, memory);
+                sentry_value_decref(memory);
             }
 #endif
             event = sentry__prepare_event(options, event, local_scope);
