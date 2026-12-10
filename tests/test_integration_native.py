@@ -512,9 +512,7 @@ def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_t
     assert event["tags"] == {"tag": "latest", "binary-tag": "v\0x"}
     assert event["extra"]["large"] == "x" * (1024 * 1024)
     assert set(event["extra"]) == {"large", "expected-trace"}
-    contexts = {"trace", "ipc", "os"}
-    if sys.platform == "win32" or is_wine:
-        contexts.add("device")
+    contexts = {"trace", "ipc", "os", "device"}
     if is_wine:
         contexts.add("wine")
     assert set(event["contexts"]) == contexts
