@@ -17,6 +17,8 @@
 #if SENTRY_APP_HANG_CAN_SAMPLE
 #    if defined(SENTRY_PLATFORM_MACOS)
 #        include <mach-o/dyld.h>
+#        include <pthread.h>
+#        include <signal.h>
 #    elif defined(SENTRY_PLATFORM_WINDOWS)
 #        include <windows.h>
 #    else
@@ -525,10 +527,32 @@ next_wait_ms(uint64_t last_fired_hb)
     return SENTRY_APP_HANG_POLL_MS;
 }
 
+#    if SENTRY_APP_HANG_CAN_SAMPLE && defined(SENTRY_PLATFORM_MACOS)
+// The watchdog suspends the hung thread for each sample. A signal handler that
+// ran on the watchdog meanwhile could wait on a lock the suspended thread
+// holds, so asynchronous signals go to other threads. Faults stay unblocked,
+// so a crash on the watchdog is still reported.
+static void
+block_async_signals(void)
+{
+    sigset_t set;
+    sigfillset(&set);
+    const int faults[]
+        = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT, SIGSYS };
+    for (size_t i = 0; i < sizeof(faults) / sizeof(faults[0]); i++) {
+        sigdelset(&set, faults[i]);
+    }
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+}
+#    endif
+
 SENTRY_THREAD_FN
 worker(void *arg)
 {
     (void)arg;
+#    if SENTRY_APP_HANG_CAN_SAMPLE && defined(SENTRY_PLATFORM_MACOS)
+    block_async_signals();
+#    endif
     uint64_t last_fired_hb = 0;
     while (sentry__app_hang_is_active()) {
         watchdog_wait(next_wait_ms(last_fired_hb));

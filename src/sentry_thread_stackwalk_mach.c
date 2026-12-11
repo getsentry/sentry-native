@@ -8,25 +8,20 @@
 
 #    include <mach/mach.h>
 #    include <mach/thread_act.h>
+#    include <stdbool.h>
 #    include <string.h>
 
-sentry_thread_state_t
-sentry__thread_state(uint64_t tid)
+// The port of the thread with this id, to be deallocated by the caller, or
+// `MACH_PORT_NULL` if there is no such thread (it exited) or the threads
+// cannot be listed (`*listed` is then false). Kernel calls only.
+static thread_t
+find_thread(task_t task, uint64_t target_tid, bool *listed)
 {
-    (void)tid;
-    return SENTRY_THREAD_RUNNABLE;
-}
-
-size_t
-sentry__thread_stackwalk(
-    uint64_t target_tid, void **ips, size_t max, uint64_t timeout_ms)
-{
-    (void)timeout_ms;
-    task_t task = mach_task_self();
     thread_act_array_t threads = NULL;
     mach_msg_type_number_t count = 0;
-    if (task_threads(task, &threads, &count) != KERN_SUCCESS) {
-        return 0;
+    *listed = task_threads(task, &threads, &count) == KERN_SUCCESS;
+    if (!*listed) {
+        return MACH_PORT_NULL;
     }
 
     thread_t target = MACH_PORT_NULL;
@@ -46,14 +41,39 @@ sentry__thread_stackwalk(
         }
     }
     vm_deallocate(task, (vm_address_t)threads, count * sizeof(thread_t));
+    return target;
+}
 
+sentry_thread_state_t
+sentry__thread_state(uint64_t tid)
+{
+    const task_t task = mach_task_self();
+    bool listed = false;
+    const thread_t thread = find_thread(task, tid, &listed);
+    if (thread == MACH_PORT_NULL) {
+        return listed ? SENTRY_THREAD_GONE : SENTRY_THREAD_RUNNABLE;
+    }
+    mach_port_deallocate(task, thread);
+    return SENTRY_THREAD_RUNNABLE;
+}
+
+size_t
+sentry__thread_stackwalk(
+    uint64_t target_tid, void **ips, size_t max, uint64_t timeout_ms)
+{
+    // Suspending does not wait for the thread, so there is no timeout.
+    (void)timeout_ms;
+    const task_t task = mach_task_self();
+    bool listed = false;
+    const thread_t target = find_thread(task, target_tid, &listed);
     if (target == MACH_PORT_NULL) {
         return 0;
     }
 
     size_t n = 0;
     kern_return_t kr = KERN_SUCCESS;
-    if (thread_suspend(target) == KERN_SUCCESS) {
+    const kern_return_t suspended = thread_suspend(target);
+    if (suspended == KERN_SUCCESS) {
         // Capture register state into a ucontext and unwind via the existing
         // local unwinder. IPs only; no symbolication while suspended. The
         // unwinder uses kernel calls only, and nothing here may log or
@@ -83,12 +103,16 @@ sentry__thread_stackwalk(
         thread_resume(target); // ALWAYS resume
     }
     mach_port_deallocate(task, target);
-    if (kr != KERN_SUCCESS) {
+    if (suspended != KERN_SUCCESS) {
+        SENTRY_DEBUGF("app-hang: thread_suspend failed: %d", suspended);
+    } else if (kr != KERN_SUCCESS) {
         SENTRY_DEBUGF("app-hang: thread_get_state failed: %d", kr);
     }
-    // The macOS unwinder subtracts 1 from every return address (all frames but
-    // the first). Report the raw addresses instead, as on other platforms:
-    // Sentry adjusts them when symbolicating, and flamegraphs expect them raw.
+    // The macOS unwinder (`fp_walk_from_uctx` in
+    // `sentry_unwinder_libunwind_mac.c`) subtracts 1 from every return address
+    // (all frames but the first). Report the raw addresses instead, as on other
+    // platforms: Sentry adjusts them when symbolicating, and flamegraphs
+    // expect them raw. `app_hang_stackwalk_raw_return_addresses` checks this.
     for (size_t i = 1; i < n; i++) {
         ips[i] = (void *)((uintptr_t)ips[i] + 1);
     }

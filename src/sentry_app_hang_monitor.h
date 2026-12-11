@@ -52,8 +52,9 @@ struct sentry_options_s;
 #    define SENTRY_APP_HANG_CAN_SAMPLE 0
 #endif
 
-// Sampling limits. A sample waits at most 25 ms for the hung thread: measured
-// answers take well under 3 ms on Linux. A sample that takes longer than the
+// Sampling limits. On Linux, a sample waits at most 25 ms for the hung thread:
+// measured answers take well under 3 ms. macOS and Windows suspend the thread
+// instead, which does not wait for it. A sample that takes longer than the
 // interval delays the next one instead of being caught up. The tree's size is
 // capped by `SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES`.
 #define SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS 10
