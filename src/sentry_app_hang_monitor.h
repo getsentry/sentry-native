@@ -36,11 +36,11 @@ struct sentry_options_s;
 #define SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS 100
 
 // Platforms where the watchdog samples the hung thread for a flamegraph
-// (`sentry_options_set_enable_app_hang_flamegraphs`). Elsewhere it takes one
-// snapshot, as without flamegraphs. On macOS, the suspended thread is walked
-// with kernel calls only (`thread_get_state`, `mach_vm_read_overwrite`), so the
-// walk cannot wait on a lock the thread holds. Windows follows once its
-// unwinder is verified the same way.
+// (`SENTRY_APP_HANG_MODE_FLAMEGRAPH`). Elsewhere it takes one snapshot, as in
+// the snapshot mode. On macOS, the suspended thread is walked with kernel calls
+// only (`thread_get_state`, `mach_vm_read_overwrite`), so the walk cannot wait
+// on a lock the thread holds. Windows follows once its unwinder is verified the
+// same way.
 #if (defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID))      \
     || defined(SENTRY_PLATFORM_MACOS)
 #    define SENTRY_APP_HANG_CAN_SAMPLE 1

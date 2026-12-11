@@ -3458,29 +3458,50 @@ SENTRY_EXPERIMENTAL_API sentry_thread_stackwalk_mode_t
 sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts);
 
 /**
- * Enables or disables flamegraphs for app hangs.
+ * What an app-hang event holds. The two modes are exclusive: each hang is
+ * reported in exactly one of them.
+ */
+typedef enum {
+    /**
+     * One stack trace of the hung thread, taken when the hang reaches
+     * `app_hang_timeout`. The default.
+     */
+    SENTRY_APP_HANG_MODE_SNAPSHOT = 0,
+
+    /**
+     * A flamegraph of the hung thread instead of a stack trace: the watchdog
+     * samples the thread's stack repeatedly, from the sampling threshold until
+     * `app_hang_timeout`, and attaches the merged samples to the event as
+     * `flamegraph.json` (attachment type `event.flamegraph`). Sentry picks the
+     * event's stack trace from it and shows it as a flamegraph.
+     */
+    SENTRY_APP_HANG_MODE_FLAMEGRAPH = 1,
+} sentry_app_hang_mode_t;
+
+/**
+ * Sets what app-hang events hold: a stack trace
+ * (`SENTRY_APP_HANG_MODE_SNAPSHOT`, the default) or a flamegraph
+ * (`SENTRY_APP_HANG_MODE_FLAMEGRAPH`). Values out of range fall back to the
+ * snapshot.
  *
- * Without flamegraphs, an app-hang event holds one stack trace of the hung
- * thread, taken when the hang reaches `app_hang_timeout`. With flamegraphs, the
- * watchdog samples the hung thread's stack repeatedly, from the sampling
- * threshold until `app_hang_timeout`, and attaches the merged samples to the
- * event as `flamegraph.json` (attachment type `event.flamegraph`). Sentry picks
- * the event's stack trace from it and shows it as a flamegraph. The event is
- * sent when the hang reaches `app_hang_timeout`, as without flamegraphs; hangs
- * that end earlier are sampled but not reported.
+ * In both modes, the event is sent when the hang reaches `app_hang_timeout`,
+ * and hangs that end earlier are not reported. In flamegraph mode, the hung
+ * thread is sampled before that, from the sampling threshold on, and those
+ * samples are dropped with a hang that ends earlier.
  *
  * On Linux, each sample interrupts the hung thread with a signal, so a
  * blocking call such as `nanosleep` or `poll` in that thread may return early
  * with `EINTR`. On macOS, the thread is suspended for each sample instead, and
  * its blocking calls are not interrupted.
  *
- * Supported on Linux and macOS. On other platforms the option has no effect yet
- * and a warning is logged. Disabled by default. Only has an effect if app-hang
- * detection is enabled via `sentry_options_set_enable_app_hang_tracking`.
+ * The flamegraph mode is supported on Linux and macOS. On other platforms,
+ * hangs are reported as snapshots and a warning is logged. Only has an effect
+ * if app-hang detection is enabled via
+ * `sentry_options_set_enable_app_hang_tracking`.
  */
-SENTRY_EXPERIMENTAL_API void sentry_options_set_enable_app_hang_flamegraphs(
-    sentry_options_t *opts, int enable);
-SENTRY_EXPERIMENTAL_API int sentry_options_get_enable_app_hang_flamegraphs(
+SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_mode(
+    sentry_options_t *opts, sentry_app_hang_mode_t mode);
+SENTRY_EXPERIMENTAL_API sentry_app_hang_mode_t sentry_options_get_app_hang_mode(
     const sentry_options_t *opts);
 
 /**

@@ -410,7 +410,7 @@ sample_and_report(sentry_app_hang_latch_t latch)
 static void
 start_sampling(const sentry_options_t *options)
 {
-    if (!options->enable_app_hang_flamegraphs) {
+    if (options->app_hang_mode != SENTRY_APP_HANG_MODE_FLAMEGRAPH) {
         return;
     }
     g_threshold_ms = options->app_hang_sampling_threshold
@@ -540,7 +540,7 @@ sentry__app_hang_monitor_start(const sentry_options_t *options)
 #    if SENTRY_APP_HANG_CAN_SAMPLE
     start_sampling(options);
 #    else
-    if (options->enable_app_hang_flamegraphs) {
+    if (options->app_hang_mode == SENTRY_APP_HANG_MODE_FLAMEGRAPH) {
         SENTRY_WARN("app-hang: flamegraphs are not supported on this platform "
                     "yet, reporting hangs without them");
     }
