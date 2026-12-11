@@ -4319,7 +4319,8 @@ retain_crash_envelope(const sentry_options_t *options,
             sentry__crash_event_remove(options->run->run_path);
         } else if (sentry__path_rename(path, run_path) == 0) {
             if (ctx->has_on_crashed_last_run) {
-                sentry__run_write_crash_marker(options->run, &event_id);
+                sentry__run_write_crash_marker(
+                    options->run, &event_id, options->split_gpu_crash_events);
             }
             sentry__crash_event_remove(options->run->run_path);
         }
@@ -4722,7 +4723,8 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
                 if (!sentry__run_should_skip_upload(options->run)) {
                     *event_id = sentry__envelope_get_event_id(envelope);
                 }
-                sentry__capture_envelope(options->transport, envelope, options);
+                sentry__capture_crash_envelope(
+                    envelope, options, options->split_gpu_crash_events);
                 crash_captured = true;
                 SENTRY_DEBUG("Crash envelope captured (queued)");
             } else {
@@ -5159,6 +5161,7 @@ sentry__crash_daemon_main(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
     options->session_replay_duration = ipc->shmem->session_replay_duration;
     options->cache_keep = (sentry_cache_keep_t)ipc->shmem->cache_keep;
     options->enable_large_attachments = ipc->shmem->enable_large_attachments;
+    options->split_gpu_crash_events = ipc->shmem->split_gpu_crash_events;
     options->http_retry = false;
     options->shutdown_timeout = ipc->shmem->shutdown_timeout;
     // Use a longer default timeout for async uploads, which run in the
