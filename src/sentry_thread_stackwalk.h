@@ -16,9 +16,8 @@
 #endif
 
 // Listing and walking all threads. Xbox has no API to list the threads of a
-// process, and the cross-thread walk is not validated on ARM64EC.
-#if SENTRY_HAS_THREAD_STACKWALK && !defined(_M_ARM64EC)                        \
-    && !defined(SENTRY_PLATFORM_XBOX)
+// process.
+#if SENTRY_HAS_THREAD_STACKWALK && !defined(SENTRY_PLATFORM_XBOX)
 #    define SENTRY_HAS_THREAD_LIST 1
 #else
 #    define SENTRY_HAS_THREAD_LIST 0
