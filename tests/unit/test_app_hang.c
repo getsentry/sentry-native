@@ -423,14 +423,21 @@ SENTRY_TEST(app_hang_make_event_without_frames)
 SENTRY_TEST(app_hang_flamegraph_options)
 {
     sentry_options_t *options = sentry_options_new();
-    TEST_CHECK(!sentry_options_get_enable_app_hang_flamegraphs(options));
+    TEST_CHECK_INT_EQUAL(sentry_options_get_app_hang_mode(options),
+        SENTRY_APP_HANG_MODE_SNAPSHOT);
     TEST_CHECK_INT_EQUAL(
         sentry_options_get_app_hang_sampling_threshold(options), 250);
     TEST_CHECK_INT_EQUAL(
         sentry_options_get_app_hang_sampling_interval(options), 50);
 
-    sentry_options_set_enable_app_hang_flamegraphs(options, 1);
-    TEST_CHECK(sentry_options_get_enable_app_hang_flamegraphs(options));
+    sentry_options_set_app_hang_mode(options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
+    TEST_CHECK_INT_EQUAL(sentry_options_get_app_hang_mode(options),
+        SENTRY_APP_HANG_MODE_FLAMEGRAPH);
+    // Out of range: the snapshot, the default.
+    sentry_options_set_app_hang_mode(options, (sentry_app_hang_mode_t)7);
+    TEST_CHECK_INT_EQUAL(sentry_options_get_app_hang_mode(options),
+        SENTRY_APP_HANG_MODE_SNAPSHOT);
+    sentry_options_set_app_hang_mode(options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
     sentry_options_set_app_hang_sampling_threshold(options, 0);
     TEST_CHECK_INT_EQUAL(
         sentry_options_get_app_hang_sampling_threshold(options), 0);
@@ -526,7 +533,7 @@ init_with_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
     sentry_options_set_before_send(options, flamegraph_before_send, result);
     sentry_options_set_enable_app_hang_tracking(options, 1);
     sentry_options_set_app_hang_timeout(options, timeout_ms);
-    sentry_options_set_enable_app_hang_flamegraphs(options, 1);
+    sentry_options_set_app_hang_mode(options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
     sentry_options_set_app_hang_sampling_threshold(options, 10);
     sentry_options_set_app_hang_sampling_interval(options, 10);
     sentry_init(options);
