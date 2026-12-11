@@ -168,13 +168,15 @@ SENTRY_TEST(thread_stackwalk_deep_stack)
 #    if (defined(_MSC_VER) || defined(__clang__))                              \
         && (defined(_M_AMD64) || defined(_M_ARM64)) && !defined(_M_ARM64EC)
     // The walk covers the innermost 512 KiB, a little over 120 frames of
-    // `deep_frame`, and stops there instead of reading the live stack.
+    // `deep_frame`, and stops there instead of reading the live stack: the
+    // outermost frames found are still the recursion's return address.
     TEST_CHECK(n >= 64);
     TEST_CHECK(n < DEEP_FRAMES);
+    TEST_CHECK(n >= 2 && ips[n - 1] == ips[n - 2]);
 #    else
+    // In place (x86, MinGW GCC, ARM64EC): the live stack is walked, so its
+    // outermost frames are the thread's start, not the recursion.
     TEST_CHECK(n >= 64);
 #    endif
-    // The outermost frames found are the recursion's return address.
-    TEST_CHECK(n >= 2 && ips[n - 1] == ips[n - 2]);
 #endif
 }

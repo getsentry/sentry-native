@@ -35,6 +35,9 @@
 // The innermost part of the stack that is copied for each walk. Deeper stacks
 // lose their outermost frames.
 #        define STACK_COPY_CAPACITY (512 * 1024)
+// Zeros after each copy: `RtlVirtualUnwind` reads a little past the last frame
+// it unwinds, and reading zeros there ends the walk without a fault.
+#        define STACK_COPY_TAIL (64 * 1024)
 
 // Reserved on the first walk and kept: only the watchdog thread walks threads.
 static char *g_stack_copy_buffer = NULL;
@@ -43,17 +46,19 @@ static char *
 stack_copy_buffer(void)
 {
     if (!g_stack_copy_buffer) {
-        // One more page, left inaccessible, so an unwinder reading past the
-        // copy faults (and stops) instead of reading unrelated memory.
+        // The copy, its zero tail, and one more page left inaccessible, so an
+        // unwinder reading past the tail faults (and stops) instead of reading
+        // unrelated memory.
         SYSTEM_INFO info;
         GetSystemInfo(&info);
-        char *buffer = VirtualAlloc(NULL, STACK_COPY_CAPACITY + info.dwPageSize,
+        char *buffer = VirtualAlloc(NULL,
+            STACK_COPY_CAPACITY + STACK_COPY_TAIL + info.dwPageSize,
             MEM_RESERVE, PAGE_NOACCESS);
         if (!buffer) {
             return NULL;
         }
-        if (!VirtualAlloc(
-                buffer, STACK_COPY_CAPACITY, MEM_COMMIT, PAGE_READWRITE)) {
+        if (!VirtualAlloc(buffer, STACK_COPY_CAPACITY + STACK_COPY_TAIL,
+                MEM_COMMIT, PAGE_READWRITE)) {
             VirtualFree(buffer, 0, MEM_RELEASE);
             return NULL;
         }
@@ -231,6 +236,7 @@ sentry__thread_stackwalk(
     memset(&ctx, 0, sizeof(ctx));
 #    if SENTRY_STACKWALK_FROM_COPY
     sentry_stack_copy_t copy;
+    memset(&copy, 0, sizeof(copy));
     bool copied = false;
 #    endif
     if (SuspendThread(h) != (DWORD)-1) {
@@ -239,10 +245,20 @@ sentry__thread_stackwalk(
 #    if SENTRY_STACKWALK_FROM_COPY
             // The committed stack above the stack pointer ends at the stack
             // base. `VirtualQuery` and `memcpy` take no user-space locks.
+            // Only plain readable pages are copied: a fault here could not be
+            // handled safely, and the stack pointer is in the guard page
+            // while a function's prologue moves it there, before the first
+            // write grows the stack. Touching that page from another thread
+            // would also use up the guard the thread needs to grow.
             const uintptr_t sp = (uintptr_t)*stack_pointer(&ctx);
             MEMORY_BASIC_INFORMATION region;
             if (VirtualQuery((void *)sp, &region, sizeof(region))
-                && region.State == MEM_COMMIT) {
+                && region.State == MEM_COMMIT
+                && !(region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+                && (region.Protect
+                    & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY
+                        | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE
+                        | PAGE_EXECUTE_WRITECOPY))) {
                 copied = sentry__stack_copy(&copy, buffer, STACK_COPY_CAPACITY,
                     sp, (uintptr_t)region.BaseAddress + region.RegionSize);
             }
@@ -274,6 +290,8 @@ sentry__thread_stackwalk(
     }
 #    if SENTRY_STACKWALK_FROM_COPY
     if (copied) {
+        // Earlier, deeper copies may have left frames past this one.
+        memset(buffer + copy.size, 0, STACK_COPY_TAIL);
         sentry__stack_copy_rewrite(&copy);
         translate_registers(&ctx, &copy);
         n = walk_copy(&ctx, &copy, ips, max);
