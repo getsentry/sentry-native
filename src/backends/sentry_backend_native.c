@@ -1153,6 +1153,7 @@ native_backend_startup(
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
     close(state->ipc->message_fd[1]); // Daemon reads from this
     state->ipc->message_fd[1] = -1;
+    state->ipc->daemon_pid = state->daemon_pid;
 
     // Close unused eventfd ends in parent process
     // (eventfds are bidirectional, but we only use one direction per fd)
@@ -1619,7 +1620,8 @@ set_user(void *data, sentry_value_t user)
         sentry_value_set_by_key(value, "id",
             sentry_value_new_string(state->options->run->installation_id));
     }
-    send_update(state, SENTRY_CRASH_IPC_MESSAGE_SET_USER, value);
+    send_update(state, SENTRY_CRASH_IPC_MESSAGE_SET_USER,
+        sentry_value_is_null(value) ? user : value);
     sentry_value_decref(value);
 }
 

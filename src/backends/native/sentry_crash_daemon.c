@@ -2826,7 +2826,7 @@ walk_stack_with_dbghelp(HANDLE hProcess, DWORD crashed_tid,
 
     const size_t sym_info_size
         = sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(WCHAR);
-    SYMBOL_INFOW *sym_info = crash_ctx->symbolize_stacktraces
+    SYMBOL_INFOW *sym_info = crash_ctx && crash_ctx->symbolize_stacktraces
         ? (SYMBOL_INFOW *)sentry_malloc(sym_info_size)
         : NULL;
 
@@ -3058,6 +3058,10 @@ extract_pdb_info_from_process(HANDLE hProcess, uint64_t module_base,
     return false;
 }
 
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6262) // fits the default 1 MB stack
+#    endif
 /**
  * Capture modules from the crashed process for debug_meta on Windows
  */
@@ -3124,6 +3128,9 @@ capture_modules_from_process(sentry_crash_context_t *ctx)
     SENTRY_DEBUGF("Captured %u modules from process %d", ctx->module_count,
         ctx->crashed_pid);
 }
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
 
 /**
  * Check if thread ID already exists in the threads array
@@ -3150,8 +3157,11 @@ get_thread_name(HANDLE hThread, sentry_thread_context_windows_t *tctx)
     static GetThreadDescription_t get_thread_description
         = (GetThreadDescription_t)-1;
     if (get_thread_description == (GetThreadDescription_t)-1) {
-        get_thread_description = (GetThreadDescription_t)GetProcAddress(
-            GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        get_thread_description = kernel32
+            ? (GetThreadDescription_t)GetProcAddress(
+                  kernel32, "GetThreadDescription")
+            : NULL;
     }
 
     tctx->name[0] = '\0';
@@ -4222,13 +4232,24 @@ write_envelope_with_minidump(const sentry_options_t *options,
  *
  * Called by the crash daemon (out-of-process on Linux/macOS).
  */
-#if defined(SENTRY_PLATFORM_WINDOWS)
+#if defined(SENTRY_PLATFORM_ANDROID)
+static void
+set_device_property(sentry_value_t device, const char *key, const char *name)
+{
+    char value[PROP_VALUE_MAX];
+    if (sentry_value_is_null(sentry_value_get_by_key(device, key))
+        && __system_property_get(name, value) > 0) {
+        sentry_value_set_by_key(device, key, sentry_value_new_string(value));
+    }
+}
+#endif
+
 // Sentry's symbolicator needs `contexts.device.arch` to process PE modules. If
 // the scope already carries a device context with arch (host SDKs like Unity
 // provide one), leave it; otherwise synthesize a minimal one so native-only
 // consumers still symbolicate.
 static void
-ensure_device_arch(sentry_value_t event)
+ensure_device_context(sentry_value_t event)
 {
     sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
     if (sentry_value_is_null(contexts)) {
@@ -4246,61 +4267,27 @@ ensure_device_arch(sentry_value_t event)
             return;
         }
     }
-    if (!sentry_value_is_null(sentry_value_get_by_key(device, "arch"))) {
-        return;
-    }
-#    if defined(_M_AMD64)
-    sentry_value_set_by_key(device, "arch", sentry_value_new_string("x86_64"));
-#    elif defined(_M_IX86)
-    sentry_value_set_by_key(device, "arch", sentry_value_new_string("x86"));
-#    elif defined(_M_ARM64)
-    sentry_value_set_by_key(device, "arch", sentry_value_new_string("arm64"));
-#    endif
-}
-#endif
-
+    sentry_value_t base = sentry__get_device_context();
+    sentry__value_merge_objects(device, base);
+    sentry_value_decref(base);
 #if defined(SENTRY_PLATFORM_ANDROID)
-static void
-set_device_property(sentry_value_t device, const char *key, const char *name)
-{
-    char value[PROP_VALUE_MAX];
-    if (__system_property_get(name, value) > 0) {
-        sentry_value_set_by_key(device, key, sentry_value_new_string(value));
-    }
-}
-
-// The Android SDK adds the device context only to the crashes it sends from
-// the outbox, so synthesize the same static fields for the daemon's events.
-static void
-ensure_device_context(sentry_value_t event)
-{
-    sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
-    if (sentry_value_is_null(contexts)) {
-        contexts = sentry_value_new_object();
-        if (sentry_value_set_by_key(event, "contexts", contexts) != 0) {
-            return;
-        }
-    }
-    if (!sentry_value_is_null(sentry_value_get_by_key(contexts, "device"))) {
-        return;
-    }
-    sentry_value_t device = sentry_value_new_object();
-    sentry_value_set_by_key(device, "type", sentry_value_new_string("device"));
+    // The Android SDK adds the device context only to the crashes it sends from
+    // the outbox, so synthesize the same static fields for the daemon's events.
     set_device_property(device, "manufacturer", "ro.product.manufacturer");
     set_device_property(device, "brand", "ro.product.brand");
     set_device_property(device, "model", "ro.product.model");
     set_device_property(device, "model_id", "ro.build.id");
     const char *model
         = sentry_value_as_string(sentry_value_get_by_key(device, "model"));
-    if (model[0] != '\0') {
+    if (model[0] != '\0'
+        && sentry_value_is_null(sentry_value_get_by_key(device, "family"))) {
         const char *space = strchr(model, ' ');
         sentry_value_set_by_key(device, "family",
             sentry_value_new_string_n(
                 model, space ? (size_t)(space - model) : strlen(model)));
     }
-    sentry_value_set_by_key(contexts, "device", device);
-}
 #endif
+}
 
 /**
  * Removes the crash envelope once the transport has sent or dumped the crash,
@@ -4470,11 +4457,7 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
     if (sentry_value_is_null(attachments)) {
         attachments = sentry_value_incref(ipc->scope.attachments);
     }
-#if defined(SENTRY_PLATFORM_WINDOWS)
-    ensure_device_arch(base);
-#elif defined(SENTRY_PLATFORM_ANDROID)
     ensure_device_context(base);
-#endif
 
     // Apply the app's current upload gate (user consent, offline mode) before
     // submitting anything below, including the dumped run envelopes.
@@ -4913,6 +4896,8 @@ android_cleanup_pending_crash_daemon(
     if (daemon->options) {
         if (daemon->options->transport && !daemon->transport_shutdown) {
             sentry__transport_shutdown(daemon->options->transport, 0);
+            sentry__transport_dump_queue(
+                daemon->options->transport, daemon->options->run);
         }
         sentry_options_free(daemon->options);
     }
@@ -5121,9 +5106,17 @@ sentry__crash_daemon_main(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
         // Open /dev/null for std streams
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) {
+#    if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+// dup2() accepts the closed standard streams as targets
+#        pragma GCC diagnostic push
+#        pragma GCC diagnostic ignored "-Wanalyzer-fd-use-without-check"
+#    endif
             dup2(devnull, STDIN_FILENO);
             dup2(devnull, STDOUT_FILENO);
             dup2(devnull, STDERR_FILENO);
+#    if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+#        pragma GCC diagnostic pop
+#    endif
             if (devnull > STDERR_FILENO) {
                 close(devnull);
             }

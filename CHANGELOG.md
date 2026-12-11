@@ -10,6 +10,7 @@
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
 - Native/Windows: capture stowed exceptions and their call stacks in WinUI crashes. ([#2395](https://github.com/getsentry/sentry-native/pull/2395))
+- Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
 
 **Fixes**:
 
@@ -30,7 +31,10 @@
 - Apple: fix duplicate modules after re-initializing the SDK. ([#2373](https://github.com/getsentry/sentry-native/pull/2373))
 - Fix `DivideByZeroException` handling and stack overflow capture in .NET apps with `CHAIN_AT_START`. ([#2369](https://github.com/getsentry/sentry-native/pull/2369), [#2370](https://github.com/getsentry/sentry-native/pull/2370))
 - Native: fix signal chaining with `CHAIN_AT_START` in .NET JIT apps. ([#2364](https://github.com/getsentry/sentry-native/pull/2364))
+- Windows: support `SENTRY_THREAD_STACKWALK_MODE_ALL` for app-hang events on x86. ([#2387](https://github.com/getsentry/sentry-native/pull/2387))
 - Native: respect `logger_level` in the crash daemon log. ([#2391](https://github.com/getsentry/sentry-native/pull/2391))
+- Native: wait up to `shutdown_timeout` for crash uploads in sync crash upload mode, such as in ephemeral containers. ([#2396](https://github.com/getsentry/sentry-native/pull/2396))
+- Windows: fix truncated app-hang and crash stacktraces on ARM64EC, and support `SENTRY_THREAD_STACKWALK_MODE_ALL` there. ([#2401](https://github.com/getsentry/sentry-native/pull/2401))
 
 ## 1.0.0-beta.2
 
@@ -101,7 +105,7 @@
 
 - [nmandelblit](https://github.com/nmandelblit)
 
-## Unreleased
+## 0.17.8
 
 **Features**:
 
@@ -113,6 +117,7 @@
 - Crashpad/macOS: `crashpad_handler` and the Crashpad client no longer link `ApplicationServices`, `CoreGraphics` and `CoreText`, which Apple considers unsafe in daemons. ([crashpad#182](https://github.com/getsentry/crashpad/pull/182), [mini_chromium#9](https://github.com/getsentry/mini_chromium/pull/9))
 - Crashpad: upload a crash report that arrives while the handler is still busy, instead of leaving it pending for the next app start. ([crashpad#184](https://github.com/getsentry/crashpad/pull/184))
 - Windows: include modules with NT namespace paths, such as hotpatch images, in the module list instead of logging `LoadLibraryExW failed` errors. ([#2381](https://github.com/getsentry/sentry-native/pull/2381))
+- Linux: read module IDs without mapping the whole file, which dropped large modules in 32-bit processes. ([#2399](https://github.com/getsentry/sentry-native/pull/2399))
 
 **Thank you**:
 

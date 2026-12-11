@@ -2152,6 +2152,11 @@ sentry__launch_external_crash_reporter(
         sentry_free(envelope_filename);
         return false;
     }
+    if (options->cache_keep == SENTRY_CACHE_KEEP_ALWAYS) {
+        sentry__run_copy_external_attachment_refs(options->run, envelope);
+    } else {
+        sentry__run_move_external_attachment_refs(options->run, envelope);
+    }
     sentry_envelope_free(envelope);
 
     sentry__process_spawn(

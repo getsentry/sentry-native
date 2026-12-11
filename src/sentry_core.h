@@ -8,15 +8,6 @@
 #define SENTRY_BREADCRUMBS_MAX 100
 #define SENTRY_SPANS_MAX 1000
 
-#if (defined(__GNUC__) && (__GNUC__ >= 4))                                     \
-    || (defined(_MSC_VER) && defined(__clang__))
-#    define MUST_USE __attribute__((warn_unused_result))
-#elif defined(_MSC_VER) && (_MSC_VER >= 1700)
-#    define MUST_USE _Check_return_
-#else
-#    define MUST_USE
-#endif
-
 #if defined(__GNUC__) || (defined(_MSC_VER) && defined(__clang__))
 #    define EXPLICIT_FALLTHROUGH __attribute__((__fallthrough__))
 #else

@@ -118,9 +118,6 @@ Some of its behavior is controlled by env-variables:
     code-coverage statistics.
   - `valgrind`: Uses [`valgrind`](https://valgrind.org/) to check for memory
     issues such as leaks.
-  - `gcc`: Use the `-fanalyzer` flag of `gcc > 10`.
-    This is currently not stable enough to use, as it leads to false positives
-    and internal compiler errors.
 - `USE_SCCACHE`: Uses [`sccache`](https://github.com/mozilla/sccache) (`brew`/`choco`/`apt install sccache`)
   as the compiler launcher to speed up rebuilds. On Windows, this automatically
   switches to the Ninja generator (`choco install ninja`) and uses `/Z7` debug
@@ -142,6 +139,15 @@ packages.
 `CodeChecker` has its own
 [install instructions](https://github.com/Ericsson/codechecker#install-guide)
 with a list of needed dependencies.
+
+**Running static analyzers**:
+
+    $ python scripts/run-analyzer.py codechecker
+    $ python scripts/run-analyzer.py gcc
+    $ python scripts/run-analyzer.py msvc
+
+Each builds `sentry` once per backend and fails on findings outside
+`.codechecker-ignore`.
 
 **Running the integration fixture manually**:
 

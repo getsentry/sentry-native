@@ -192,6 +192,8 @@ def assert_event_meta(
             )
             assert event["contexts"]["os"]["build"] is not None
 
+        assert event["contexts"]["device"]["arch"]
+
     if sdk_override is not None:
         expected_sdk["name"] = sdk_override
 
