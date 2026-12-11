@@ -1555,6 +1555,33 @@ def test_native_external_crash_reporter_consent_flush(cmake, httpserver):
     assert len(list(cache_dir.glob("*.envelope"))) == 0
 
 
+def test_native_external_crash_reporter_large_attachment(cmake, httpserver):
+    """Large attachments move next to the envelope for the external reporter."""
+    tmp_path = cmake(
+        ["sentry_test_integration", "sentry_crash_reporter"],
+        {"SENTRY_BACKEND": "native"},
+    )
+    db_dir = tmp_path / ".sentry-native"
+    env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+
+    with httpserver.wait(timeout=10) as waiting:
+        run_crash(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "crash-reporter", "large-attachment", "crash"],
+            env=env,
+        )
+    assert waiting.result
+
+    # the test reporter consumes the envelope but leaves the attachment
+    attachments = list((db_dir / "external").glob("*-sentry-large-attachment"))
+    assert len(attachments) == 1
+    assert attachments[0].stat().st_size >= 100 * 1024 * 1024
+    assert not list((db_dir / "cache").glob("*-sentry-large-attachment"))
+
+
 def test_crash_mode_minidump_only(cmake, httpserver):
     """Mode 1: Should produce envelope with minidump attachment only"""
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
