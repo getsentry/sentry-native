@@ -3508,7 +3508,8 @@ SENTRY_EXPERIMENTAL_API sentry_app_hang_mode_t sentry_options_get_app_hang_mode(
  *
  * Sampling starts before `app_hang_timeout` is reached, so the flamegraph
  * covers the start of the hang, and ends at `app_hang_timeout`. Hangs that end
- * before `app_hang_timeout` are dropped with their samples.
+ * before `app_hang_timeout` are dropped with their samples. A threshold above
+ * `app_hang_timeout` is lowered to it, with a warning.
  *
  * Together with `app_hang_timeout` and the interval, this bounds the memory
  * reserved for the flamegraph when the SDK starts.
