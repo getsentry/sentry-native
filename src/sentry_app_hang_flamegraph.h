@@ -27,10 +27,18 @@ typedef struct sentry_app_hang_flamegraph_s sentry_app_hang_flamegraph_t;
 #define SENTRY_APP_HANG_FLAMEGRAPH_MAX_FRAMES 2500
 
 /**
- * Reserves a tree for at most `max_nodes` nodes and `max_frames` distinct
- * frames (capped at `SENTRY_APP_HANG_FLAMEGRAPH_MAX_FRAMES`). The memory is
- * mapped once; on most platforms only the pages that are used take up real
- * memory. Returns NULL on failure or when either limit is 0.
+ * Sentry skips a flamegraph that has more than 100,000 nodes once inline
+ * frames are expanded into nodes of their own during symbolication. Half of
+ * that leaves room for them.
+ */
+#define SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES 50000
+
+/**
+ * Reserves a tree for at most `max_nodes` nodes (capped at
+ * `SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES`) and `max_frames` distinct frames
+ * (capped at `SENTRY_APP_HANG_FLAMEGRAPH_MAX_FRAMES`). The memory is mapped
+ * once; on most platforms only the pages that are used take up real memory.
+ * Returns NULL on failure or when either limit is 0.
  */
 sentry_app_hang_flamegraph_t *sentry__app_hang_flamegraph_new(
     size_t max_nodes, size_t max_frames);
@@ -55,7 +63,9 @@ void sentry__app_hang_flamegraph_clear(sentry_app_hang_flamegraph_t *fg);
  * the event's stack trace from the flamegraph.
  *
  * When the tree runs out of nodes or frames, the sample is cut at that depth
- * and the tree is marked truncated. Does not allocate or lock.
+ * and the tree is marked truncated. The frames above the cut still count the
+ * sample, so time spent deeper shows up as time in the last frame kept. Does
+ * not allocate or lock.
  */
 void sentry__app_hang_flamegraph_add_sample(
     sentry_app_hang_flamegraph_t *fg, void *const *ips, size_t count);
