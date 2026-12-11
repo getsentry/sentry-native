@@ -6,6 +6,7 @@
 
 #    include "sentry_app_hang_latch.h" // SENTRY_APP_HANG_MAX_FRAMES
 #    include "sentry_logger.h"
+#    include "sentry_sync.h"
 
 #    include <dirent.h>
 #    include <errno.h>
@@ -61,7 +62,7 @@ static size_t g_next_slot = 0;
 static sample_slot_t *
 claim_slot(void)
 {
-    const pid_t tid = (pid_t)syscall(SYS_gettid);
+    const pid_t tid = (pid_t)sentry__current_tid();
     for (size_t i = 0; i < SENTRY_APP_HANG_SAMPLE_SLOTS; i++) {
         sample_slot_t *slot = &g_slots[i];
         __atomic_fetch_add(&slot->running, 1, __ATOMIC_ACQ_REL);

@@ -3445,9 +3445,8 @@ SENTRY_EXPERIMENTAL_API uint64_t sentry_options_get_app_hang_timeout(
  * its stack is walked, so a capture takes longer when the process has many
  * threads. The number of walked threads and the total walk time are limited.
  *
- * ALL is supported on Windows x64 and ARM64, Linux, Android and macOS. On
- * other platforms, including Xbox and Windows x86, it has no effect and a
- * warning is logged.
+ * ALL is supported on Windows, Linux, Android and macOS. On other platforms,
+ * including Xbox, it has no effect and a warning is logged.
  *
  * Only has an effect if app-hang detection is enabled via
  * `sentry_options_set_enable_app_hang_tracking`.

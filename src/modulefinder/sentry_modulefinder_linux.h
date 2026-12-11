@@ -27,13 +27,9 @@ typedef struct {
     uint64_t offset_in_inode;
     uint64_t mappings_inode;
     uint8_t num_mappings;
-    bool is_mmapped;
+    bool is_file;
+    int fd;
 } sentry_module_t;
-
-typedef struct {
-    void *ptr;
-    size_t len;
-} sentry_mmap_t;
 
 /**
  * Parse a single line from /proc/[pid]/maps into a parsed module struct.
@@ -52,8 +48,6 @@ void sentry__module_mapping_push(
     sentry_module_t *module, const sentry_parsed_module_t *parsed);
 
 #ifdef SENTRY_UNITTEST
-bool sentry__mmap_file(sentry_mmap_t *rv, const char *path);
-
 bool sentry__procmaps_read_ids_from_elf(
     sentry_value_t value, const sentry_module_t *module);
 

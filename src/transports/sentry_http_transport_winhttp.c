@@ -195,6 +195,10 @@ query_header(HINTERNET request, const wchar_t *header)
     return NULL;
 }
 
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 6262) // fits the default 1 MB stack
+#endif
 static int
 winhttp_send_task(void *_client, sentry_prepared_http_request_t *req,
     sentry_http_response_t *resp)
@@ -482,6 +486,9 @@ exit:;
     sentry_free(headers);
     return result;
 }
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#endif
 
 sentry_transport_t *
 sentry_transport_new_default(void)

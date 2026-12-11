@@ -275,6 +275,8 @@ def run(
             ),
             "--error-exitcode=33",
             "--leak-check=yes",
+            # keep busy-looping threads from starving the others
+            "--fair-sched=yes",
             *cmd,
         ]
     try:

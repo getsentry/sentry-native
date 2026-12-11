@@ -512,9 +512,7 @@ def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_t
     assert event["tags"] == {"tag": "latest", "binary-tag": "v\0x"}
     assert event["extra"]["large"] == "x" * (1024 * 1024)
     assert set(event["extra"]) == {"large", "expected-trace"}
-    contexts = {"trace", "ipc", "os"}
-    if sys.platform == "win32" or is_wine:
-        contexts.add("device")
+    contexts = {"trace", "ipc", "os", "device"}
     if is_wine:
         contexts.add("wine")
     assert set(event["contexts"]) == contexts
@@ -1557,6 +1555,33 @@ def test_native_external_crash_reporter_consent_flush(cmake, httpserver):
     assert len(list(cache_dir.glob("*.envelope"))) == 0
 
 
+def test_native_external_crash_reporter_large_attachment(cmake, httpserver):
+    """Large attachments move next to the envelope for the external reporter."""
+    tmp_path = cmake(
+        ["sentry_test_integration", "sentry_crash_reporter"],
+        {"SENTRY_BACKEND": "native"},
+    )
+    db_dir = tmp_path / ".sentry-native"
+    env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+
+    with httpserver.wait(timeout=10) as waiting:
+        run_crash(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "crash-reporter", "large-attachment", "crash"],
+            env=env,
+        )
+    assert waiting.result
+
+    # the test reporter consumes the envelope but leaves the attachment
+    attachments = list((db_dir / "external").glob("*-sentry-large-attachment"))
+    assert len(attachments) == 1
+    assert attachments[0].stat().st_size >= 100 * 1024 * 1024
+    assert not list((db_dir / "cache").glob("*-sentry-large-attachment"))
+
+
 def test_crash_mode_minidump_only(cmake, httpserver):
     """Mode 1: Should produce envelope with minidump attachment only"""
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
@@ -2376,3 +2401,43 @@ def test_native_daemon_start_failure(cmake, tmp_path_factory, daemon):
         b"crash daemon exited before signaling ready" in result.stderr
         or b"did not signal ready" not in result.stderr
     )
+
+
+@pytest.mark.parametrize("level, dumped", [([], True), (["warning"], False)])
+def test_native_daemon_log_level(cmake, httpserver, level, dumped):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+
+    result = run(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", *level],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+        stderr=subprocess.PIPE,
+    )
+    assert (b"DEBUG === Daemon starting ===" in result.stderr) == dumped
+
+
+def test_native_wait_for_upload(cmake, httpserver):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+
+    # Outlast the crash handler's capture deadline, which is 30s for sanitizers.
+    delay = (30 if is_asan or is_tsan else 10) + 2
+    responded = []
+
+    def delayed(req):
+        time.sleep(delay)
+        responded.append(time.time())
+        return "OK"
+
+    httpserver.expect_request("/api/123456/envelope/").respond_with_handler(delayed)
+
+    run_crash(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", "shutdown-timeout", str((delay + 10) * 1000), "crash"],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+    )
+    exited = time.time()
+
+    # A container stops with the crashed app, killing the daemon mid-upload.
+    assert responded and responded[0] <= exited
