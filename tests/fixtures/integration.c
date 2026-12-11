@@ -1484,10 +1484,11 @@ main(int argc, char **argv)
         fflush(stdout);
 
         // A couple of heartbeats to latch this (main) thread as the monitored
-        // thread and keep it fresh.
-        for (int i = 0; i < 3; i++) {
+        // thread and keep it fresh. They are closer than the 50 ms sampling
+        // threshold of `app-hang-flamegraph`, so only the hang is sampled.
+        for (int i = 0; i < 10; i++) {
             sentry_app_hang_heartbeat();
-            sleep_ms(100);
+            sleep_ms(20);
         }
 
         printf("app-hang: doing some heavy work now (going to sleep)\n");

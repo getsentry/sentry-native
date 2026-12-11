@@ -3471,10 +3471,11 @@ sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts);
  *
  * On Linux, each sample interrupts the hung thread with a signal, so a
  * blocking call such as `nanosleep` or `poll` in that thread may return early
- * with `EINTR`.
+ * with `EINTR`. On macOS, the thread is suspended for each sample instead, and
+ * its blocking calls are not interrupted.
  *
- * Supported on Linux. On other platforms the option has no effect yet and a
- * warning is logged. Disabled by default. Only has an effect if app-hang
+ * Supported on Linux and macOS. On other platforms the option has no effect yet
+ * and a warning is logged. Disabled by default. Only has an effect if app-hang
  * detection is enabled via `sentry_options_set_enable_app_hang_tracking`.
  */
 SENTRY_EXPERIMENTAL_API void sentry_options_set_enable_app_hang_flamegraphs(

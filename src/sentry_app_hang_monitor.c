@@ -15,7 +15,11 @@
 #include <string.h>
 
 #if SENTRY_APP_HANG_CAN_SAMPLE
-#    include <unistd.h>
+#    if defined(SENTRY_PLATFORM_MACOS)
+#        include <mach-o/dyld.h>
+#    else
+#        include <unistd.h>
+#    endif
 #endif
 
 sentry_value_t
@@ -209,11 +213,18 @@ static char *
 main_executable_name(void)
 {
     char path[4096];
+#        if defined(SENTRY_PLATFORM_MACOS)
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size) != 0) {
+        return NULL;
+    }
+#        else
     const ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
     if (len <= 0) {
         return NULL;
     }
     path[len] = '\0';
+#        endif
     const char *slash = strrchr(path, '/');
     return sentry__string_clone(slash ? slash + 1 : path);
 }
@@ -267,6 +278,7 @@ typedef enum {
 static sampling_end_t
 sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
 {
+    SENTRY_DEBUG("app-hang: sampling the hung thread");
     sentry__app_hang_flamegraph_clear(g_flamegraph);
     g_first_count = 0;
     const uint64_t deadline = hb + g_timeout_ms;

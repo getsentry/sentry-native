@@ -45,12 +45,14 @@ sentry__thread_stackwalk(
     }
 
     size_t n = 0;
+    kern_return_t kr = KERN_SUCCESS;
     if (thread_suspend(target) == KERN_SUCCESS) {
         // Capture register state into a ucontext and unwind via the existing
-        // local unwinder. IPs only; no symbolication while suspended.
+        // local unwinder. IPs only; no symbolication while suspended. The
+        // unwinder uses kernel calls only, and nothing here may log or
+        // allocate: the suspended thread may hold those locks.
         _STRUCT_MCONTEXT mctx;
         memset(&mctx, 0, sizeof(mctx));
-        kern_return_t kr;
 #    if defined(__aarch64__)
         mach_msg_type_number_t sc = ARM_THREAD_STATE64_COUNT;
         kr = thread_get_state(
@@ -70,12 +72,19 @@ sentry__thread_stackwalk(
             memset(&s, 0, sizeof(s));
             s.user_context = &uc;
             n = sentry_unwind_stack_from_ucontext(&s, ips, max);
-        } else {
-            SENTRY_DEBUGF("app-hang: thread_get_state failed: %d", kr);
         }
         thread_resume(target); // ALWAYS resume
     }
     mach_port_deallocate(task, target);
+    if (kr != KERN_SUCCESS) {
+        SENTRY_DEBUGF("app-hang: thread_get_state failed: %d", kr);
+    }
+    // The macOS unwinder subtracts 1 from every return address (all frames but
+    // the first). Report the raw addresses instead, as on other platforms:
+    // Sentry adjusts them when symbolicating, and flamegraphs expect them raw.
+    for (size_t i = 1; i < n; i++) {
+        ips[i] = (void *)((uintptr_t)ips[i] + 1);
+    }
     return n;
 }
 
