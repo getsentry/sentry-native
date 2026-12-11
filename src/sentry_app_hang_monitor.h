@@ -36,7 +36,7 @@ struct sentry_options_s;
 #define SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS 100
 
 // Platforms where the watchdog samples the hung thread for a flamegraph
-// (`sentry_options_set_enable_app_hang_flamegraphs`). Elsewhere it takes one
+// (`SENTRY_APP_HANG_MODE_FLAMEGRAPH`). Elsewhere it takes one
 // snapshot, as without flamegraphs. macOS and Windows follow once their
 // unwinders are verified not to take locks the suspended thread may hold.
 #if defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID)

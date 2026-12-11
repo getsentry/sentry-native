@@ -132,7 +132,7 @@ sentry_options_new(void)
     opts->enable_app_hang_tracking = false;
     opts->app_hang_timeout = 5000;
     opts->app_hang_thread_stackwalk_mode = SENTRY_THREAD_STACKWALK_MODE_SINGLE;
-    opts->enable_app_hang_flamegraphs = false;
+    opts->app_hang_mode = SENTRY_APP_HANG_MODE_SNAPSHOT;
     opts->app_hang_sampling_threshold = 250;
     opts->app_hang_sampling_interval = 50;
     opts->in_app_includes = sentry_value_new_null();
@@ -1112,16 +1112,19 @@ sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts)
 }
 
 void
-sentry_options_set_enable_app_hang_flamegraphs(
-    sentry_options_t *opts, int enable)
+sentry_options_set_app_hang_mode(
+    sentry_options_t *opts, sentry_app_hang_mode_t mode)
 {
-    opts->enable_app_hang_flamegraphs = !!enable;
+    const int imode = (int)mode;
+    opts->app_hang_mode = imode == SENTRY_APP_HANG_MODE_FLAMEGRAPH
+        ? SENTRY_APP_HANG_MODE_FLAMEGRAPH
+        : SENTRY_APP_HANG_MODE_SNAPSHOT;
 }
 
-int
-sentry_options_get_enable_app_hang_flamegraphs(const sentry_options_t *opts)
+sentry_app_hang_mode_t
+sentry_options_get_app_hang_mode(const sentry_options_t *opts)
 {
-    return opts->enable_app_hang_flamegraphs;
+    return (sentry_app_hang_mode_t)opts->app_hang_mode;
 }
 
 void
