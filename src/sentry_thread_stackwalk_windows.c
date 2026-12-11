@@ -191,6 +191,13 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
 #        endif
 #    endif
 
+sentry_thread_state_t
+sentry__thread_state(uint64_t tid)
+{
+    (void)tid;
+    return SENTRY_THREAD_RUNNABLE;
+}
+
 size_t
 sentry__thread_stackwalk(
     uint64_t target_tid, void **ips, size_t max, uint64_t timeout_ms)

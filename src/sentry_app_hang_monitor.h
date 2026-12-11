@@ -52,13 +52,12 @@ struct sentry_options_s;
 #    define SENTRY_APP_HANG_CAN_SAMPLE 0
 #endif
 
-// Sampling limits. A sample waits for the hung thread at most a fraction of the
-// interval: measured answers take well under 3 ms on Linux.
+// Sampling limits. A sample waits at most 25 ms for the hung thread: measured
+// answers take well under 3 ms on Linux. A sample that takes longer than the
+// interval delays the next one instead of being caught up. The tree's size is
+// capped by `SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES`.
 #define SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS 10
 #define SENTRY_APP_HANG_SAMPLE_TIMEOUT_MS 25
-// Sentry skips flamegraphs with more nodes than this (after inline frames are
-// expanded), so a tree never reserves more.
-#define SENTRY_APP_HANG_MAX_FLAMEGRAPH_NODES 100000
 
 int sentry__app_hang_monitor_start(const struct sentry_options_s *options);
 void sentry__app_hang_monitor_stop(void);
