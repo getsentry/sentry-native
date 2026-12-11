@@ -100,6 +100,7 @@ struct sentry_options_s {
     bool send_client_reports;
     bool enable_large_attachments;
     bool split_gpu_crash_events;
+    bool enable_cuda_tags;
     bool attach_stacktrace;
 
     /* everything from here on down are options which are stored here but

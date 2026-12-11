@@ -1,0 +1,218 @@
+#include "sentry_cuda.h"
+
+#if defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID)
+
+#    include "sentry_logger.h"
+#    include "sentry_value.h"
+
+#    include <ctype.h>
+#    include <dlfcn.h>
+#    include <errno.h>
+#    include <limits.h>
+#    include <stdio.h>
+#    include <stdlib.h>
+#    include <string.h>
+#    include <unistd.h>
+
+typedef void *nvml_device_t;
+
+typedef struct {
+    int (*init)(void);
+    int (*shutdown)(void);
+    int (*driver_version)(char *, unsigned);
+    int (*count)(unsigned *);
+    int (*by_index)(unsigned, nvml_device_t *);
+    int (*by_uuid)(const char *, nvml_device_t *);
+    int (*name)(nvml_device_t, char *, unsigned);
+    int (*uuid)(nvml_device_t, char *, unsigned);
+} nvml_t;
+
+static bool
+load_nvml(nvml_t *nvml)
+{
+    // Never unloaded, the app may use it as well.
+    void *lib = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) {
+        return false;
+    }
+    const struct {
+        const char *name;
+        void *func;
+    } symbols[] = {
+        { "nvmlInit_v2", &nvml->init },
+        { "nvmlShutdown", &nvml->shutdown },
+        { "nvmlSystemGetDriverVersion", &nvml->driver_version },
+        { "nvmlDeviceGetCount_v2", &nvml->count },
+        { "nvmlDeviceGetHandleByIndex_v2", &nvml->by_index },
+        { "nvmlDeviceGetHandleByUUID", &nvml->by_uuid },
+        { "nvmlDeviceGetName", &nvml->name },
+        { "nvmlDeviceGetUUID", &nvml->uuid },
+    };
+    for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
+        void *symbol = dlsym(lib, symbols[i].name);
+        if (!symbol) {
+            return false;
+        }
+        memcpy(symbols[i].func, &symbol, sizeof(symbol));
+    }
+    return true;
+}
+
+static const char *
+first_env(const char *const *names, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        const char *value = getenv(names[i]);
+        if (value && *value && strcmp(value, "none") != 0) {
+            return value;
+        }
+    }
+    return NULL;
+}
+
+static bool
+parse_index(const char *str, unsigned *index)
+{
+    char *end = NULL;
+    errno = 0;
+    long value = str ? strtol(str, &end, 10) : -1;
+    if (!str || end == str || *end || errno || value < 0 || value > INT_MAX) {
+        return false;
+    }
+    *index = (unsigned)value;
+    return true;
+}
+
+// Finds the GPU of this process. Fails if that is not clear.
+static bool
+find_device(const nvml_t *nvml, nvml_device_t *device)
+{
+    static const char *const rank_names[] = { "LOCAL_RANK", "SLURM_LOCALID" };
+    unsigned rank = 0;
+    bool has_rank = parse_index(first_env(rank_names, 2), &rank);
+
+    const char *visible = getenv("CUDA_VISIBLE_DEVICES");
+    if (!visible) {
+        unsigned count = 0;
+        if (nvml->count(&count) != 0
+            || (count != 1 && (!has_rank || rank >= count))) {
+            return false;
+        }
+        return nvml->by_index(count == 1 ? 0 : rank, device) == 0;
+    }
+
+    char entry[128] = "";
+    unsigned count = 0;
+    for (const char *p = visible; *p;) {
+        size_t len = strcspn(p, ",");
+        const char *next = p[len] ? p + len + 1 : p + len;
+        while (len && isspace((unsigned char)*p)) {
+            p++;
+            len--;
+        }
+        while (len && isspace((unsigned char)p[len - 1])) {
+            len--;
+        }
+        if (len) {
+            if (count == 0 || (has_rank && count == rank)) {
+                snprintf(entry, sizeof(entry), "%.*s", (int)len, p);
+            }
+            count++;
+        }
+        p = next;
+    }
+    if (count != 1 && (!has_rank || rank >= count)) {
+        return false;
+    }
+    if (strncmp(entry, "GPU-", 4) == 0 || strncmp(entry, "MIG-", 4) == 0) {
+        return nvml->by_uuid(entry, device) == 0;
+    }
+    // Like sentry-python, this assumes that CUDA and NVML number GPUs alike.
+    unsigned index = 0;
+    return parse_index(entry, &index) && nvml->by_index(index, device) == 0;
+}
+
+static sentry_value_t
+get_gpu_context(void)
+{
+    nvml_t nvml;
+    if (!load_nvml(&nvml) || nvml.init() != 0) {
+        SENTRY_DEBUG("NVML is not available");
+        return sentry_value_new_null();
+    }
+
+    sentry_value_t gpu = sentry_value_new_object();
+    sentry_value_set_by_key(
+        gpu, "vendor_name", sentry_value_new_string("NVIDIA"));
+    sentry_value_set_by_key(gpu, "api_type", sentry_value_new_string("CUDA"));
+
+    char buf[128] = "";
+    if (nvml.driver_version(buf, sizeof(buf)) == 0) {
+        sentry_value_set_by_key(
+            gpu, "driver_version", sentry_value_new_string(buf));
+    }
+    nvml_device_t device = NULL;
+    if (find_device(&nvml, &device)) {
+        if (nvml.name(device, buf, sizeof(buf)) == 0) {
+            sentry_value_set_by_key(gpu, "name", sentry_value_new_string(buf));
+        }
+        if (nvml.uuid(device, buf, sizeof(buf)) == 0) {
+            sentry_value_set_by_key(gpu, "uuid", sentry_value_new_string(buf));
+        }
+    } else {
+        SENTRY_DEBUG("could not tell which GPU this process uses");
+    }
+    nvml.shutdown();
+    return gpu;
+}
+
+void
+sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
+{
+    char host[256] = "";
+    if (gethostname(host, sizeof(host) - 1) != 0) {
+        host[0] = '\0';
+    }
+    static const char *const node_names[]
+        = { "NODE_NAME", "KUBERNETES_NODE_NAME", "SLURMD_NODENAME" };
+    const char *node = first_env(node_names, 3);
+    if (!node) {
+        node = host;
+    }
+    if (*node) {
+        sentry_value_set_by_key(tags, "node", sentry_value_new_string(node));
+    }
+    // Tells apart containers that have the same process id.
+    if (*host) {
+        sentry_value_set_by_key(
+            tags, "server_name", sentry_value_new_string(host));
+    }
+
+    char pid[16];
+    snprintf(pid, sizeof(pid), "%d", (int)getpid());
+    sentry_value_set_by_key(tags, "process.pid", sentry_value_new_string(pid));
+    sentry_value_t process = sentry_value_new_object();
+    sentry_value_set_by_key(
+        process, "pid", sentry_value_new_int32((int32_t)getpid()));
+    sentry_value_set_by_key(contexts, "process", process);
+
+    sentry_value_t gpu = get_gpu_context();
+    sentry_value_t uuid = sentry_value_get_by_key(gpu, "uuid");
+    if (!sentry_value_is_null(uuid)) {
+        sentry_value_set_by_key(tags, "gpu.uuid", sentry_value_incref(uuid));
+    }
+    if (!sentry_value_is_null(gpu)) {
+        sentry_value_set_by_key(contexts, "gpu", gpu);
+    }
+}
+
+#else
+
+void
+sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
+{
+    (void)tags;
+    (void)contexts;
+}
+
+#endif

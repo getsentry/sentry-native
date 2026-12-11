@@ -3229,6 +3229,27 @@ SENTRY_EXPERIMENTAL_API int sentry_options_get_split_gpu_crash_events(
     const sentry_options_t *opts);
 
 /**
+ * Enables or disables adding the machine, the process, and the NVIDIA GPU in
+ * use to all events, so that sentry-gpu-agent can link them to an Xid.
+ *
+ * When enabled, `sentry_init` sets the tags `node`, `server_name`,
+ * `process.pid`, and `gpu.uuid`, and the contexts `process` and `gpu`, unless
+ * they are set already. The GPU is read through NVML, which is loaded at run
+ * time, and is left out if there is no NVIDIA driver, or if the process sees
+ * several GPUs and neither `LOCAL_RANK` nor `SLURM_LOCALID` tells which one it
+ * uses. The process ID is that of the process which called `sentry_init`, so
+ * call it after `fork`.
+ *
+ * Note: These values identify the machine. Only has an effect on Linux.
+ *
+ * Disabled by default.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_set_enable_cuda_tags(
+    sentry_options_t *opts, int enable_cuda_tags);
+SENTRY_EXPERIMENTAL_API int sentry_options_get_enable_cuda_tags(
+    const sentry_options_t *opts);
+
+/**
  * Enables or disables custom attributes parsing for structured logging.
  *
  * When enabled, all `sentry_log_X()` functions expect a `sentry_value_t` object

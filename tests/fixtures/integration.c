@@ -834,6 +834,10 @@ main(int argc, char **argv)
         sentry_options_set_split_gpu_crash_events(options, 1);
     }
 
+    if (has_arg(argc, argv, "cuda-tags")) {
+        sentry_options_set_enable_cuda_tags(options, 1);
+    }
+
     if (has_arg(argc, argv, "app-hang")) {
         sentry_options_set_enable_app_hang_tracking(options, 1);
         sentry_options_set_app_hang_timeout(options, 1000);

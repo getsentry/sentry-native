@@ -8,6 +8,7 @@ multi-thread capture, and FPU/SIMD register capture on all platforms.
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -131,6 +132,72 @@ def test_native_gpu_dump(cmake, httpserver, split):
 
     crash = assert_gpu_crash(httpserver.log, split)
     assert_minidump(crash)
+
+
+@pytest.mark.skipif(sys.platform != "linux" or is_x86, reason="needs Linux NVML")
+@pytest.mark.parametrize(
+    "gpu_env,uuid",
+    [
+        # neither a rank nor a selection: not clear which of the two GPUs it is
+        ({}, None),
+        ({"LOCAL_RANK": "1"}, "GPU-f029aded-dfea-15a0-de0e-2612d9845341"),
+        ({"LOCAL_RANK": "2"}, None),
+        ({"CUDA_VISIBLE_DEVICES": " 0 "}, "GPU-f029aded-dfea-15a0-de0e-2612d9845340"),
+        (
+            {"CUDA_VISIBLE_DEVICES": "1,0", "LOCAL_RANK": "1"},
+            "GPU-f029aded-dfea-15a0-de0e-2612d9845340",
+        ),
+        (
+            {"CUDA_VISIBLE_DEVICES": "GPU-f029aded-dfea-15a0-de0e-2612d9845341"},
+            "GPU-f029aded-dfea-15a0-de0e-2612d9845341",
+        ),
+        ({"CUDA_VISIBLE_DEVICES": "-1"}, None),
+        ({"CUDA_VISIBLE_DEVICES": ""}, None),
+        (None, None),
+    ],
+)
+def test_native_cuda_tags(cmake, httpserver, gpu_env, uuid):
+    """Both events of a GPU crash name the GPU, the machine, and the process."""
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    (tmp_path / "gpu.nvcudmp").write_bytes(GPU_DUMP)
+
+    env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver), NODE_NAME="gpu-node-1")
+    for name in ("CUDA_VISIBLE_DEVICES", "LOCAL_RANK", "SLURM_LOCALID"):
+        env.pop(name, None)
+    if gpu_env is not None:
+        source = os.path.join(os.path.dirname(__file__), "fixtures", "fake_nvml.c")
+        subprocess.check_call(
+            ["cc", "-shared", "-fPIC", "-o", tmp_path / "libnvidia-ml.so.1", source]
+        )
+        env.update(gpu_env)
+        env["LD_LIBRARY_PATH"] = f"{tmp_path}:{env.get('LD_LIBRARY_PATH', '')}"
+
+    httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
+    run_crash(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", "attach-gpu-dump", "split-gpu-crash", "cuda-tags", "crash"],
+        env=env,
+        wait_for_daemon=True,
+    )
+
+    event = assert_gpu_crash(httpserver.log, split=True).get_event()
+    tags, contexts = event["tags"], event["contexts"]
+    assert tags["node"] == "gpu-node-1"
+    assert tags["server_name"] == socket.gethostname()
+    assert tags["process.pid"] == str(contexts["process"]["pid"])
+    assert tags.get("gpu.uuid") == uuid
+    if gpu_env is None:
+        assert "gpu" not in contexts
+    else:
+        gpu = {
+            "vendor_name": "NVIDIA",
+            "api_type": "CUDA",
+            "driver_version": "620.70.10",
+        }
+        if uuid:
+            gpu.update(name="NVIDIA GeForce RTX 3080", uuid=uuid)
+        assert contexts["gpu"] == gpu
 
 
 def test_native_on_crashed_last_run(cmake, httpserver):
