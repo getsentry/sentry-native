@@ -5,6 +5,8 @@ sentry_target_sources_cwd(sentry
 	sentry_app_hang_flamegraph.h
 	sentry_app_hang_latch.c
 	sentry_app_hang_latch.h
+	sentry_stack_copy.c
+	sentry_stack_copy.h
 	sentry_app_hang_monitor.c
 	sentry_app_hang_monitor.h
 	sentry_attachment.c
@@ -265,6 +267,13 @@ if(WIN32)
 	sentry_target_sources_cwd(sentry
 		sentry_thread_stackwalk_windows.c
 	)
+	# The stack copy is unwound inside `__try` blocks.
+	if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+		set_source_files_properties(
+			"${CMAKE_CURRENT_SOURCE_DIR}/sentry_thread_stackwalk_windows.c"
+			DIRECTORY "${PROJECT_SOURCE_DIR}"
+			PROPERTIES COMPILE_OPTIONS -fms-extensions)
+	endif()
 endif()
 
 if(LINUX OR ANDROID)
