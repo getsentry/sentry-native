@@ -3,6 +3,7 @@
 #include "sentry_attachment.h"
 #include "sentry_backend.h"
 #include "sentry_core.h"
+#include "sentry_cuda.h"
 #include "sentry_database.h"
 #include "sentry_envelope.h"
 #include "sentry_options.h"
@@ -1083,6 +1084,19 @@ sentry__scope_apply_options(sentry_scope_t *scope, sentry_options_t *options)
             data->breadcrumbs, options->max_breadcrumbs);
     }
     sentry__scope_update_dsc(scope, options);
+
+    if (options->enable_cuda_tags) {
+        // read without the scope lock, because the driver may be slow
+        sentry_value_t tags = sentry_value_new_object();
+        sentry_value_t contexts = sentry_value_new_object();
+        sentry__cuda_add_tags(tags, contexts);
+        SENTRY_SCOPE_WRITE_LOCK (data) {
+            sentry__value_merge_objects(data->tags, tags);
+            sentry__value_merge_objects(data->contexts, contexts);
+        }
+        sentry_value_decref(tags);
+        sentry_value_decref(contexts);
+    }
 
     if (options->initial_scope_func) {
         options->initial_scope_func(scope, options->initial_scope_data);

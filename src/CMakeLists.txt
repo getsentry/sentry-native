@@ -19,6 +19,8 @@ sentry_target_sources_cwd(sentry
 	sentry_crash_reserve.c
 	sentry_crash_reserve.h
 	sentry_cpu_relax.h
+	sentry_cuda.c
+	sentry_cuda.h
 	sentry_database.c
 	sentry_database.h
 	sentry_envelope.c
