@@ -304,6 +304,7 @@ typedef struct {
     bool require_user_consent;
     bool has_on_crashed_last_run;
     bool enable_large_attachments;
+    bool split_gpu_crash_events;
     bool http_retry;
     uint64_t shutdown_timeout;
     uint64_t transfer_timeout;

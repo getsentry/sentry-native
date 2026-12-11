@@ -179,9 +179,10 @@ void sentry__process_run_envelopes(
 /**
  * Writes `<event-uuid>.crash` into `run` after verifying that the matching
  * `<event-uuid>.envelope` exists.
+ * `split_gpu` tells the next start to send a GPU dump separately.
  */
 bool sentry__run_write_crash_marker(
-    const sentry_run_t *run, const sentry_uuid_t *event_id);
+    const sentry_run_t *run, const sentry_uuid_t *event_id, bool split_gpu);
 
 /**
  * Parses a cache filename in either form:

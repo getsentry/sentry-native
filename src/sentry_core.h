@@ -133,6 +133,13 @@ void sentry__capture_envelope(sentry_transport_t *transport,
     sentry_envelope_t *envelope, const sentry_options_t *options);
 
 /**
+ * Captures the `envelope` of a crash. If `split_gpu` is set, its GPU dump, if
+ * any, follows in a second envelope. Not safe to call from crash handlers.
+ */
+void sentry__capture_crash_envelope(sentry_envelope_t *envelope,
+    const sentry_options_t *options, bool split_gpu);
+
+/**
  * Generates a new random UUID for events.
  */
 sentry_uuid_t sentry__new_event_id(void);

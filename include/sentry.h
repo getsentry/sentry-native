@@ -3204,6 +3204,31 @@ SENTRY_EXPERIMENTAL_API int sentry_options_get_enable_large_attachments(
     const sentry_options_t *opts);
 
 /**
+ * Enables or disables sending the GPU dump of a crash as a separate event.
+ *
+ * When enabled, GPU dump attachments of a crash (of type `event.nv_gpudmp` or
+ * `event.nv_cudadump`) are sent in a second envelope with an event of its own.
+ * That event has the release, environment, user, tags, contexts, and trace of
+ * the crash. It counts as another error, and is not passed to `before_send` or
+ * `on_crash`. When disabled, GPU dumps are sent with the crash.
+ *
+ * The native backend sends the second envelope from its daemon. The inproc and
+ * breakpad backends send both envelopes on the next start, according to the
+ * setting of the run that crashed. The crashpad backend is not affected,
+ * because Sentry splits GPU dumps off its minidump uploads. Crashes handed to
+ * an external crash reporter are not split by the SDK. Inproc and breakpad
+ * crashes cached while user consent is missing keep their GPU dump.
+ *
+ * Note: Requires the `organizations:gpu-crash-symbolication` server feature.
+ *
+ * Disabled by default.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_options_set_split_gpu_crash_events(
+    sentry_options_t *opts, int split_gpu_crash_events);
+SENTRY_EXPERIMENTAL_API int sentry_options_get_split_gpu_crash_events(
+    const sentry_options_t *opts);
+
+/**
  * Enables or disables custom attributes parsing for structured logging.
  *
  * When enabled, all `sentry_log_X()` functions expect a `sentry_value_t` object

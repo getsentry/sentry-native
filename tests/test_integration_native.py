@@ -30,11 +30,13 @@ from . import (
     REPLAY_ID,
 )
 from .assertions import (
+    GPU_DUMP,
     assert_attachment,
     assert_breadcrumb,
     assert_crash_timestamp,
     assert_no_crash_timestamp,
     assert_debug_meta_images_do_not_overlap,
+    assert_gpu_crash,
     assert_meta,
     assert_minidump,
     assert_native_crash,
@@ -109,6 +111,26 @@ def test_native_crash_hint_attachments(cmake, httpserver, callback):
         and item.payload.bytes == callback.replace("-", "_").encode()
         for item in envelope
     )
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_native_gpu_dump(cmake, httpserver, split):
+    """The daemon sends the GPU dump in a second envelope, if enabled."""
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    (tmp_path / "gpu.nvcudmp").write_bytes(GPU_DUMP)
+
+    httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
+
+    run_crash(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", "attach-gpu-dump", *(["split-gpu-crash"] if split else []), "crash"],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+        wait_for_daemon=True,
+    )
+
+    crash = assert_gpu_crash(httpserver.log, split)
+    assert_minidump(crash)
 
 
 def test_native_on_crashed_last_run(cmake, httpserver):

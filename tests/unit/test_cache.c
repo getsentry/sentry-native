@@ -327,7 +327,7 @@ SENTRY_TEST(on_crashed_last_run_cache)
     sentry__path_remove_all(options->run->cache_path);
 
     sentry_uuid_t event_id = sentry_uuid_new_v4();
-    TEST_CHECK(!sentry__run_write_crash_marker(options->run, &event_id));
+    TEST_CHECK(!sentry__run_write_crash_marker(options->run, &event_id, false));
 
     sentry_path_t *old_run
         = sentry__path_join_str(options->database_path, "old.run");

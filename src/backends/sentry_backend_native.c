@@ -769,6 +769,7 @@ native_backend_startup(
     ctx->require_user_consent = options->require_user_consent;
     ctx->has_on_crashed_last_run = options->on_crashed_last_run_func != NULL;
     ctx->enable_large_attachments = options->enable_large_attachments;
+    ctx->split_gpu_crash_events = options->split_gpu_crash_events;
     ctx->http_retry = options->http_retry;
     ctx->shutdown_timeout = options->shutdown_timeout;
     ctx->transfer_timeout = options->transfer_timeout;

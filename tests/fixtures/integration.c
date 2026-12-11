@@ -830,6 +830,10 @@ main(int argc, char **argv)
         sentry_options_set_enable_large_attachments(options, 1);
     }
 
+    if (has_arg(argc, argv, "split-gpu-crash")) {
+        sentry_options_set_split_gpu_crash_events(options, 1);
+    }
+
     if (has_arg(argc, argv, "app-hang")) {
         sentry_options_set_enable_app_hang_tracking(options, 1);
         sentry_options_set_app_hang_timeout(options, 1000);
@@ -1156,6 +1160,13 @@ main(int argc, char **argv)
         sentry_attachment_set_type(
             view_hierarchy, SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY);
         sentry_add_attachment(view_hierarchy);
+    }
+
+    if (has_arg(argc, argv, "attach-gpu-dump")) {
+        // written by the test, or copied here for a manual run
+        sentry_value_t gpu_dump = sentry_attachment_from_file("./gpu.nvcudmp");
+        sentry_attachment_set_type(gpu_dump, "event.nv_cudadump");
+        sentry_add_attachment(gpu_dump);
     }
 
     if (has_arg(argc, argv, "large-attachment")) {

@@ -407,6 +407,46 @@ def assert_minidump(envelope):
     assert minidump.payload.bytes.startswith(b"MDMP")
 
 
+GPU_DUMP = b"\x7fELF\n\x00fake CUDA dump\n"
+
+
+def assert_gpu_crash(httpserver_log, split):
+    """Checks whether the GPU dump has an event of its own, in the trace of the
+    crash. Returns the crash envelope."""
+
+    def gpu_dumps(envelope):
+        return [
+            item.payload.bytes
+            for item in envelope
+            if item.headers.get("attachment_type") == "event.nv_cudadump"
+        ]
+
+    envelopes = [
+        tests.Envelope.deserialize(req.get_data()) for req, _ in httpserver_log
+    ]
+    if not split:
+        assert len(envelopes) == 1
+        assert gpu_dumps(envelopes[0]) == [GPU_DUMP]
+        return envelopes[0]
+
+    crash, gpu = sorted(envelopes, key=lambda envelope: len(gpu_dumps(envelope)))
+    assert gpu_dumps(crash) == []
+    assert gpu_dumps(gpu) == [GPU_DUMP]
+    assert [item.headers["type"] for item in gpu] == ["event", "attachment"]
+
+    event, crash_event = gpu.get_event(), crash.get_event()
+    assert event["event_id"] != crash_event["event_id"]
+    assert gpu.headers["event_id"] == event["event_id"]
+    assert (event["level"], event["platform"]) == ("fatal", "native")
+    assert "exception" not in event
+    assert event["contexts"]["trace"]["trace_id"]
+    for key in ("release", "environment", "tags", "user", "contexts"):
+        assert event.get(key) == crash_event.get(key)
+    for key in ("dsn", "trace"):
+        assert gpu.headers.get(key) == crash.headers.get(key)
+    return crash
+
+
 def assert_timestamp(ts):
     dt = datetime.fromisoformat(ts)
     # 1s tolerance for `date +%s` truncation in device clock offset measurement

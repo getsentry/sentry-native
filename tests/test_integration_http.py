@@ -21,12 +21,14 @@ from . import (
     SENTRY_VERSION,
 )
 from .assertions import (
+    GPU_DUMP,
     assert_attachment,
     assert_meta,
     assert_breadcrumb,
     assert_stacktrace,
     assert_event,
     assert_exception,
+    assert_gpu_crash,
     assert_inproc_crash,
     assert_replay_envelope,
     assert_session,
@@ -692,6 +694,61 @@ def test_inproc_crash_http(cmake, httpserver, build_args):
     assert_attachment_view_hierarchy(envelope)
 
     assert_inproc_crash(envelope)
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "inproc",
+        pytest.param(
+            "breakpad",
+            marks=pytest.mark.skipif(
+                not has_breakpad or is_qemu, reason="test needs breakpad backend"
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("split", [False, True])
+def test_gpu_dump_http(cmake, httpserver, backend, split):
+    """The next start follows the setting of the run that crashed."""
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": backend})
+    (tmp_path / "gpu.nvcudmp").write_bytes(GPU_DUMP)
+
+    httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
+    env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
+    enabled, disabled = ["log", "split-gpu-crash"], ["log"]
+
+    run(
+        tmp_path,
+        "sentry_test_integration",
+        [*(enabled if split else disabled), "attach-gpu-dump", "crash"],
+        expect_failure=True,
+        env=env,
+    )
+    run(
+        tmp_path,
+        "sentry_test_integration",
+        [*(disabled if split else enabled), "no-setup"],
+        env=env,
+    )
+
+    assert_gpu_crash(httpserver.log, split)
+
+
+def test_gpu_dump_without_crash_http(cmake, httpserver):
+    """A GPU dump on an event that is not a crash stays with that event."""
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "inproc"})
+    (tmp_path / "gpu.nvcudmp").write_bytes(GPU_DUMP)
+
+    httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
+    run(
+        tmp_path,
+        "sentry_test_integration",
+        ["log", "split-gpu-crash", "attach-gpu-dump", "capture-event"],
+        env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+    )
+
+    assert_event(assert_gpu_crash(httpserver.log, split=False))
 
 
 def test_inproc_reinstall(cmake, httpserver):

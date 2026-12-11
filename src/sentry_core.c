@@ -567,6 +567,21 @@ sentry__capture_envelope(sentry_transport_t *transport,
 }
 
 void
+sentry__capture_crash_envelope(sentry_envelope_t *envelope,
+    const sentry_options_t *options, bool split_gpu)
+{
+    sentry_envelope_t *gpu_envelope = split_gpu
+        ? sentry__envelope_split_gpu_crash(
+              envelope, options->run ? options->run->cache_path : NULL)
+        : NULL;
+    sentry__capture_envelope(options->transport, envelope, options);
+    if (gpu_envelope) {
+        // submitted directly to keep the crash as the last event ID
+        sentry__submit_envelope(options->transport, gpu_envelope, options);
+    }
+}
+
+void
 sentry_capture_envelope(sentry_envelope_t *envelope)
 {
     if (!envelope) {

@@ -1701,6 +1701,25 @@ sentry__envelope_item_resolve_attachment_ref(
     return ok;
 }
 
+static bool
+raw_contains(const sentry_envelope_t *envelope, const char *needle)
+{
+    size_t needle_len = strlen(needle);
+    const char *p = envelope->contents.raw.payload;
+    size_t len = envelope->contents.raw.payload_len;
+    if (len < needle_len || needle_len == 0) {
+        return false;
+    }
+    const char *end = p + len - needle_len;
+    while (p <= end) {
+        if (*p == needle[0] && memcmp(p, needle, needle_len) == 0) {
+            return true;
+        }
+        p++;
+    }
+    return false;
+}
+
 bool
 sentry__envelope_has_content_type(
     const sentry_envelope_t *envelope, const char *content_type)
@@ -1709,20 +1728,7 @@ sentry__envelope_has_content_type(
         return false;
     }
     if (envelope->is_raw) {
-        size_t ct_len = strlen(content_type);
-        const char *p = envelope->contents.raw.payload;
-        size_t len = envelope->contents.raw.payload_len;
-        if (len < ct_len || ct_len == 0) {
-            return false;
-        }
-        const char *end = p + len - ct_len;
-        while (p <= end) {
-            if (*p == content_type[0] && memcmp(p, content_type, ct_len) == 0) {
-                return true;
-            }
-            p++;
-        }
-        return false;
+        return raw_contains(envelope, content_type);
     }
     for (const sentry_envelope_item_t *item
         = envelope->contents.items.first_item;
@@ -1734,4 +1740,157 @@ sentry__envelope_has_content_type(
         }
     }
     return false;
+}
+
+#define GPU_DUMP_NV_AFTERMATH "event.nv_gpudmp"
+#define GPU_DUMP_NV_CUDA "event.nv_cudadump"
+
+static bool
+is_gpu_dump(const sentry_envelope_item_t *item)
+{
+    const char *type = sentry_value_as_string(
+        sentry_value_get_by_key(item->headers, "attachment_type"));
+    return sentry__string_eq(type, GPU_DUMP_NV_AFTERMATH)
+        || sentry__string_eq(type, GPU_DUMP_NV_CUDA);
+}
+
+// The dump itself, plus the shader debug info that is needed to decode it.
+static bool
+is_gpu_crash_item(const sentry_envelope_item_t *item)
+{
+    const char *type = sentry_value_as_string(
+        sentry_value_get_by_key(item->headers, "attachment_type"));
+    return is_gpu_dump(item) || sentry__string_eq(type, "event.nv_shader_debug")
+        || sentry__string_eq(type, "event.compiled_shader");
+}
+
+static bool
+has_gpu_dump(const sentry_envelope_t *envelope)
+{
+    if (envelope->is_raw) {
+        return raw_contains(envelope, GPU_DUMP_NV_AFTERMATH)
+            || raw_contains(envelope, GPU_DUMP_NV_CUDA);
+    }
+    for (const sentry_envelope_item_t *item
+        = envelope->contents.items.first_item;
+        item; item = item->next) {
+        if (is_gpu_dump(item)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static sentry_value_t
+gpu_event_from_crash(sentry_value_t crash)
+{
+    static const char *const keys[] = { "timestamp", "release", "dist",
+        "environment", "user", "tags", "contexts", "sdk" };
+
+    sentry_value_t event = sentry_value_new_object();
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        sentry_value_t value = sentry_value_get_by_key_owned(crash, keys[i]);
+        if (!sentry_value_is_null(value)) {
+            sentry_value_set_by_key(event, keys[i], value);
+        }
+    }
+    sentry_value_set_by_key(
+        event, "platform", sentry_value_new_string("native"));
+    sentry_value_set_by_key(
+        event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
+    return event;
+}
+
+// Cached files of large attachments are named after the event they belong to,
+// and are removed together with that event's envelope.
+static void
+move_cached_attachment(sentry_envelope_item_t *item,
+    const sentry_uuid_t *event_id, const sentry_path_t *cache_path)
+{
+    sentry_attachment_ref_t ref;
+    if (!sentry__envelope_item_get_attachment_ref(item, &ref)) {
+        return;
+    }
+    if (cache_path && ref.path && strlen(ref.path) > 36) {
+        char *name = sentry__uuid_as_filename(event_id, ref.path + 36);
+        sentry_path_t *src = sentry__path_join_filename(cache_path, ref.path);
+        sentry_path_t *dst
+            = name ? sentry__path_join_filename(cache_path, name) : NULL;
+        if (src && dst && sentry__path_rename(src, dst) == 0) {
+            sentry_attachment_ref_t moved = ref;
+            moved.path = name;
+            if (!set_attachment_ref_payload(item, &moved)) {
+                sentry__path_rename(dst, src);
+            }
+        }
+        sentry__path_free(dst);
+        sentry__path_free(src);
+        sentry_free(name);
+    }
+    sentry__attachment_ref_cleanup(&ref);
+}
+
+sentry_envelope_t *
+sentry__envelope_split_gpu_crash(
+    sentry_envelope_t *envelope, const sentry_path_t *cache_path)
+{
+    // a raw envelope is only worth parsing if it may contain a dump
+    if (!envelope || !has_gpu_dump(envelope)
+        || !sentry__envelope_materialize(envelope) || !has_gpu_dump(envelope)) {
+        return NULL;
+    }
+    sentry_value_t crash = sentry_envelope_get_event(envelope);
+    sentry_envelope_t *gpu = sentry_value_is_null(crash)
+        ? NULL
+        : sentry__envelope_new_with_dsn(NULL);
+    if (!gpu) {
+        return NULL;
+    }
+
+    // Both events share the trace of the crash. `sentry__envelope_add_event` is
+    // not used, because it takes the trace header from the current scope.
+    static const char *const headers[] = { "dsn", "trace" };
+    for (size_t i = 0; i < sizeof(headers) / sizeof(headers[0]); i++) {
+        sentry_value_t value = sentry_value_get_by_key_owned(
+            envelope->contents.items.headers, headers[i]);
+        if (!sentry_value_is_null(value)) {
+            sentry__envelope_set_header(gpu, headers[i], value);
+        }
+    }
+
+    sentry_value_t event = gpu_event_from_crash(crash);
+    sentry_uuid_t event_id;
+    sentry__ensure_event_id(event, &event_id);
+    sentry__envelope_set_event_id(gpu, &event_id);
+    size_t json_len = 0;
+    char *json = sentry__value_to_json(event, &json_len);
+    sentry_envelope_item_t *event_item
+        = envelope_add_from_owned_buffer(gpu, json, json_len, "event");
+    if (!event_item) {
+        sentry_value_decref(event);
+        sentry_envelope_free(gpu);
+        return NULL;
+    }
+    event_item->event = event;
+
+    sentry_envelope_item_t **link = &envelope->contents.items.first_item;
+    sentry_envelope_item_t *last = NULL;
+    while (*link) {
+        sentry_envelope_item_t *item = *link;
+        if (!is_gpu_crash_item(item)) {
+            last = item;
+            link = &item->next;
+            continue;
+        }
+        *link = item->next;
+        envelope->contents.items.item_count--;
+        item->next = NULL;
+        gpu->contents.items.last_item->next = item;
+        gpu->contents.items.last_item = item;
+        gpu->contents.items.item_count++;
+        move_cached_attachment(item, &event_id, cache_path);
+    }
+    envelope->contents.items.last_item = last;
+
+    return gpu;
 }

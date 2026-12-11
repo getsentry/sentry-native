@@ -246,4 +246,14 @@ bool sentry__envelope_materialize(sentry_envelope_t *envelope);
 bool sentry__envelope_has_content_type(
     const sentry_envelope_t *envelope, const char *content_type);
 
+/**
+ * Moves the GPU dump attachments of a crash `envelope`, if any, to a new
+ * envelope with an event of its own, which shares the release, environment,
+ * user, tags, contexts, and trace of the crash.
+ * Returns `NULL`, and leaves the items of `envelope` as they are, if there is
+ * no GPU dump, or no event.
+ */
+sentry_envelope_t *sentry__envelope_split_gpu_crash(
+    sentry_envelope_t *envelope, const sentry_path_t *cache_path);
+
 #endif

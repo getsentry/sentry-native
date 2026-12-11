@@ -9,6 +9,7 @@
 #include "sentry_string.h"
 #include "sentry_testsupport.h"
 #include "sentry_utils.h"
+#include "sentry_uuid.h"
 #include "sentry_value.h"
 #include "transports/sentry_http_transport.h"
 
@@ -829,6 +830,165 @@ SENTRY_TEST(attachment_bytes_no_copy)
     sentry_value_decref(attachment);
     TEST_CHECK(memcmp(payload, bytes, sizeof(bytes)) == 0);
     sentry_envelope_free(envelope);
+}
+
+static void
+add_typed_attachment(
+    sentry_envelope_t *envelope, const char *payload, const char *type)
+{
+    sentry_envelope_item_t *item = sentry__envelope_add_from_buffer(
+        envelope, payload, strlen(payload), "attachment");
+    TEST_ASSERT(!!item);
+    sentry__envelope_item_set_header(
+        item, "attachment_type", sentry_value_new_string(type));
+}
+
+static sentry_envelope_t *
+new_crash_envelope(const char *dump_type)
+{
+    static const char event_json[]
+        = "{\"event_id\":\"c993afb6-b4ac-48a6-b61b-2558e601d65d\","
+          "\"timestamp\":\"2026-12-02T00:00:00Z\","
+          "\"level\":\"fatal\",\"release\":\"r1\","
+          "\"environment\":\"e1\",\"user\":{\"id\":\"42\"},"
+          "\"tags\":{\"k\":\"v\"},\"exception\":{\"values\":[]},"
+          "\"contexts\":{\"trace\":{\"trace_id\":"
+          "\"0123456789abcdef0123456789abcdef\"}}}";
+    sentry_value_t event
+        = sentry_value_from_json(event_json, sizeof(event_json) - 1);
+    sentry_envelope_t *envelope = sentry__envelope_new(NULL);
+    TEST_ASSERT(!!sentry__envelope_add_event(envelope, event, NULL));
+    sentry__envelope_set_header(envelope, "dsn",
+        sentry_value_new_string("https://foo@sentry.invalid/42"));
+    sentry_value_t trace = sentry_value_new_object();
+    sentry_value_set_by_key(trace, "trace_id",
+        sentry_value_new_string("0123456789abcdef0123456789abcdef"));
+    sentry__envelope_set_header(envelope, "trace", trace);
+    add_typed_attachment(envelope, "MDMP", SENTRY_ATTACHMENT_TYPE_MINIDUMP);
+    if (dump_type) {
+        add_typed_attachment(envelope, "GPUDUMP", dump_type);
+        add_typed_attachment(envelope, "NVDBG", "event.nv_shader_debug");
+    }
+    add_typed_attachment(envelope, "log", SENTRY_ATTACHMENT_TYPE_GENERIC);
+    return envelope;
+}
+
+static const char *
+get_attachment_type(const sentry_envelope_t *envelope, size_t idx)
+{
+    return sentry_value_as_string(sentry__envelope_item_get_header(
+        sentry__envelope_get_item(envelope, idx), "attachment_type"));
+}
+
+SENTRY_TEST(envelope_split_gpu_crash)
+{
+    const char *dump_types[] = { "event.nv_cudadump", "event.nv_gpudmp" };
+    for (size_t i = 0; i < 2; i++) {
+        sentry_envelope_t *envelope = new_crash_envelope(dump_types[i]);
+        sentry_envelope_t *gpu
+            = sentry__envelope_split_gpu_crash(envelope, NULL);
+        TEST_ASSERT(!!gpu);
+
+        // the crash keeps everything else
+        TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(envelope), 3);
+        TEST_CHECK_STRING_EQUAL(
+            get_attachment_type(envelope, 1), SENTRY_ATTACHMENT_TYPE_MINIDUMP);
+        TEST_CHECK_STRING_EQUAL(
+            get_attachment_type(envelope, 2), SENTRY_ATTACHMENT_TYPE_GENERIC);
+
+        TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(gpu), 3);
+        TEST_CHECK_STRING_EQUAL(get_attachment_type(gpu, 1), dump_types[i]);
+        TEST_CHECK_STRING_EQUAL(
+            get_attachment_type(gpu, 2), "event.nv_shader_debug");
+        size_t len = 0;
+        TEST_CHECK_STRING_EQUAL(sentry__envelope_item_get_payload(
+                                    sentry__envelope_get_item(gpu, 1), &len),
+            "GPUDUMP");
+
+        sentry_uuid_t crash_id = sentry__envelope_get_event_id(envelope);
+        sentry_uuid_t gpu_id = sentry__envelope_get_event_id(gpu);
+        TEST_CHECK(!sentry_uuid_is_nil(&gpu_id));
+        TEST_CHECK(memcmp(&crash_id, &gpu_id, sizeof(gpu_id)) != 0);
+        TEST_CHECK_STRING_EQUAL(
+            sentry_value_as_string(sentry_envelope_get_header(gpu, "dsn")),
+            "https://foo@sentry.invalid/42");
+        TEST_CHECK_JSON_VALUE(sentry_envelope_get_header(gpu, "trace"),
+            "{\"trace_id\":\"0123456789abcdef0123456789abcdef\"}");
+
+        sentry_value_t event = sentry_envelope_get_event(gpu);
+        sentry_value_remove_by_key(event, "event_id");
+        TEST_CHECK_JSON_VALUE(event,
+            "{\"timestamp\":\"2026-12-02T00:00:00Z\",\"release\":\"r1\","
+            "\"environment\":\"e1\",\"user\":{\"id\":\"42\"},"
+            "\"tags\":{\"k\":\"v\"},\"contexts\":{\"trace\":{\"trace_id\":"
+            "\"0123456789abcdef0123456789abcdef\"}},"
+            "\"platform\":\"native\",\"level\":\"fatal\"}");
+
+        // items can still be added to both
+        add_typed_attachment(envelope, "x", SENTRY_ATTACHMENT_TYPE_GENERIC);
+        add_typed_attachment(gpu, "x", SENTRY_ATTACHMENT_TYPE_GENERIC);
+        TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(envelope), 4);
+        TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(gpu), 4);
+
+        sentry_envelope_free(gpu);
+        sentry_envelope_free(envelope);
+    }
+
+    // no GPU dump: nothing to split
+    sentry_envelope_t *envelope = new_crash_envelope(NULL);
+    TEST_CHECK(!sentry__envelope_split_gpu_crash(envelope, NULL));
+    TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(envelope), 3);
+    sentry_envelope_free(envelope);
+
+    // no event: the dump stays where it is
+    envelope = sentry__envelope_new(NULL);
+    add_typed_attachment(envelope, "GPUDUMP", "event.nv_cudadump");
+    TEST_CHECK(!sentry__envelope_split_gpu_crash(envelope, NULL));
+    TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(envelope), 1);
+    sentry_envelope_free(envelope);
+}
+
+SENTRY_TEST(envelope_split_gpu_crash_large)
+{
+    sentry_path_t *cache_path
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX "split-gpu-cache");
+    sentry_path_t *dump_path
+        = sentry__path_from_str(SENTRY_TEST_PATH_PREFIX "split-gpu.nvcudmp");
+    sentry__path_remove_all(cache_path);
+    TEST_ASSERT(sentry__path_write_buffer(dump_path, "GPUDUMP", 7) == 0);
+
+    sentry_envelope_t *envelope = new_crash_envelope(NULL);
+    sentry_value_t attachment = sentry__attachment_from_file(dump_path->path);
+    sentry_attachment_set_type(attachment, "event.nv_cudadump");
+    TEST_ASSERT(
+        sentry__cache_attachment_ref(envelope, attachment, cache_path, NULL));
+    sentry_value_decref(attachment);
+
+    sentry_envelope_t *gpu
+        = sentry__envelope_split_gpu_crash(envelope, cache_path);
+    TEST_ASSERT(!!gpu);
+    TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(envelope), 3);
+    TEST_CHECK_INT_EQUAL(sentry__envelope_get_item_count(gpu), 2);
+
+    // the cached file is now named after the GPU event
+    sentry_uuid_t gpu_id = sentry__envelope_get_event_id(gpu);
+    char *name = sentry__uuid_as_filename(&gpu_id, "-split-gpu.nvcudmp");
+    sentry_attachment_ref_t ref;
+    TEST_ASSERT(sentry__envelope_item_get_attachment_ref(
+        sentry__envelope_get_item(gpu, 1), &ref));
+    TEST_CHECK_STRING_EQUAL(ref.path, name);
+    sentry__attachment_ref_cleanup(&ref);
+    sentry_path_t *moved = sentry__path_join_str(cache_path, name);
+    TEST_CHECK_INT_EQUAL(sentry__path_get_size(moved), 7);
+
+    sentry__path_free(moved);
+    sentry_free(name);
+    sentry_envelope_free(gpu);
+    sentry_envelope_free(envelope);
+    sentry__path_remove_all(cache_path);
+    sentry__path_free(cache_path);
+    sentry__path_remove(dump_path);
+    sentry__path_free(dump_path);
 }
 
 SENTRY_TEST(attachment_ref_creation)

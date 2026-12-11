@@ -136,6 +136,7 @@ sentry_options_new(void)
     opts->http_retry = false;
     opts->send_client_reports = true;
     opts->enable_large_attachments = false;
+    opts->split_gpu_crash_events = false;
     opts->attach_stacktrace = false;
 #ifdef SENTRY_INTEGRATION_PLATFORM
     if (!sentry__options_add_integration(
@@ -1156,6 +1157,19 @@ int
 sentry_options_get_enable_large_attachments(const sentry_options_t *opts)
 {
     return opts->enable_large_attachments;
+}
+
+void
+sentry_options_set_split_gpu_crash_events(
+    sentry_options_t *opts, int split_gpu_crash_events)
+{
+    opts->split_gpu_crash_events = !!split_gpu_crash_events;
+}
+
+int
+sentry_options_get_split_gpu_crash_events(const sentry_options_t *opts)
+{
+    return opts->split_gpu_crash_events;
 }
 
 void

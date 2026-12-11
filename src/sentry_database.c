@@ -692,7 +692,7 @@ run_crash_marker_path(
 
 bool
 sentry__run_write_crash_marker(
-    const sentry_run_t *run, const sentry_uuid_t *event_id)
+    const sentry_run_t *run, const sentry_uuid_t *event_id, bool split_gpu)
 {
     if (!run || !event_id || sentry_uuid_is_nil(event_id)) {
         return false;
@@ -709,7 +709,11 @@ sentry__run_write_crash_marker(
     sentry__path_free(envelope_path);
 
     sentry_path_t *marker_path = run_crash_marker_path(run->run_path, event_id);
-    int rv = marker_path ? sentry__path_touch(marker_path) : 1;
+    int rv = 1;
+    if (marker_path) {
+        rv = split_gpu ? sentry__path_write_buffer(marker_path, "1", 1)
+                       : sentry__path_touch(marker_path);
+    }
     sentry__path_free(marker_path);
     return rv == 0;
 }
@@ -730,6 +734,8 @@ sentry__process_run_envelopes(
         if (envelope) {
             sentry_uuid_t event_id = sentry__envelope_get_event_id(envelope);
             sentry_path_t *marker = run_crash_marker_path(run_path, &event_id);
+            // empty, unless the crashed run had `split_gpu_crash_events` set
+            bool split_gpu = marker && sentry__path_get_size(marker) > 0;
             // remove before invoking to prevent repeated callbacks
             if (marker && sentry__path_is_file(marker)
                 && sentry__path_remove(marker) == 0) {
@@ -740,7 +746,7 @@ sentry__process_run_envelopes(
                 }
             }
             sentry__path_free(marker);
-            sentry__capture_envelope(options->transport, envelope, options);
+            sentry__capture_crash_envelope(envelope, options, split_gpu);
         }
         sentry__path_remove(file);
     }

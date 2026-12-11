@@ -297,7 +297,8 @@ breakpad_backend_callback(const google_breakpad::MinidumpDescriptor &descriptor,
         // data of the previous transports
         sentry__transport_dump_queue(options->transport, options->run);
         if (!sentry_uuid_is_nil(&event_id)
-            && !sentry__run_write_crash_marker(options->run, &event_id)) {
+            && !sentry__run_write_crash_marker(
+                options->run, &event_id, options->split_gpu_crash_events)) {
             SENTRY_SIGNAL_SAFE_LOG("WARN writing run crash marker failed");
         }
         // and restore the old transport

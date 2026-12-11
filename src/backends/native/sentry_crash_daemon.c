@@ -4357,7 +4357,8 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc)
     if (!sentry__launch_external_crash_reporter(options, envelope)) {
         if (options && options->transport && options->run) {
             SENTRY_DEBUG("Capturing crash envelope");
-            sentry__capture_envelope(options->transport, envelope, options);
+            sentry__capture_crash_envelope(
+                envelope, options, options->split_gpu_crash_events);
             crash_captured = true;
             SENTRY_DEBUG("Crash envelope captured (queued)");
         } else {
@@ -4589,6 +4590,7 @@ sentry__crash_daemon_main(pid_t app_pid, uint64_t app_tid, HANDLE event_handle,
     options->session_replay_duration = ipc->shmem->session_replay_duration;
     options->cache_keep = (sentry_cache_keep_t)ipc->shmem->cache_keep;
     options->enable_large_attachments = ipc->shmem->enable_large_attachments;
+    options->split_gpu_crash_events = ipc->shmem->split_gpu_crash_events;
     options->http_retry = false;
     options->shutdown_timeout = ipc->shmem->shutdown_timeout;
     options->transfer_timeout = ipc->shmem->transfer_timeout;
