@@ -76,18 +76,25 @@ check_valid(sentry_value_t graph)
     TEST_CHECK(sentry_value_get_length(frames) > 0);
     TEST_CHECK(sentry_value_get_length(nodes) > 0);
     TEST_CHECK(sentry_value_get_length(roots(graph)) > 0);
+    for (size_t i = 0; i < sentry_value_get_length(roots(graph)); i++) {
+        const int32_t root
+            = sentry_value_as_int32(sentry_value_get_by_index(roots(graph), i));
+        TEST_CHECK(root >= 0 && root < (int32_t)sentry_value_get_length(nodes));
+    }
     for (size_t i = 0; i < sentry_value_get_length(nodes); i++) {
         sentry_value_t node = sentry_value_get_by_index(nodes, i);
-        TEST_CHECK(
-            sentry_value_as_int32(sentry_value_get_by_key(node, "frame_id"))
-            < (int32_t)sentry_value_get_length(frames));
+        const int32_t frame_id
+            = sentry_value_as_int32(sentry_value_get_by_key(node, "frame_id"));
+        TEST_CHECK(frame_id >= 0
+            && frame_id < (int32_t)sentry_value_get_length(frames));
         TEST_CHECK(node_count(node) >= 1);
         sentry_value_t children = sentry_value_get_by_key(node, "children");
         int64_t sum = 0;
         for (size_t c = 0; c < sentry_value_get_length(children); c++) {
             sentry_value_t index = sentry_value_get_by_index(children, c);
-            TEST_CHECK(sentry_value_as_int32(index)
-                < (int32_t)sentry_value_get_length(nodes));
+            TEST_CHECK(sentry_value_as_int32(index) >= 0
+                && sentry_value_as_int32(index)
+                    < (int32_t)sentry_value_get_length(nodes));
             sum += node_count(node_at(graph, index));
         }
         TEST_CHECK(sum <= node_count(node));
@@ -208,6 +215,57 @@ SENTRY_TEST(app_hang_flamegraph_truncates_at_node_limit)
     check_valid(graph);
     TEST_CHECK_INT_EQUAL(
         node_count(find_node(graph, roots(graph), "0x3001")), 2);
+    sentry_value_decref(graph);
+    sentry__app_hang_flamegraph_free(fg);
+}
+
+SENTRY_TEST(app_hang_flamegraph_caps_nodes)
+{
+    // More nodes than Sentry can expand are never reserved.
+    sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(
+        4 * SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES, 1000);
+    TEST_ASSERT(!!fg);
+    // Each sample adds 128 nodes: a new root, then frames shared by all
+    // samples but under that root.
+    void *ips[128];
+    for (size_t depth = 0; depth < 127; depth++) {
+        ips[depth] = IP(0x100000 + depth);
+    }
+    const size_t samples = SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES / 128 + 10;
+    for (size_t i = 0; i < samples; i++) {
+        ips[127] = IP(0x900000 + i);
+        sentry__app_hang_flamegraph_add_sample(fg, ips, 128);
+    }
+    TEST_CHECK(sentry__app_hang_flamegraph_is_truncated(fg));
+    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_node_count(fg),
+        SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES);
+    sentry__app_hang_flamegraph_free(fg);
+}
+
+SENTRY_TEST(app_hang_flamegraph_truncates_deep_in_a_stack)
+{
+    // The frame limit is reached in the middle of a stack: the outer frames
+    // are kept, the rest of the sample is dropped.
+    sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(64, 3);
+    TEST_ASSERT(!!fg);
+    void *ips[] = { IP(0x1000), IP(0x1100), IP(0x2001), IP(0x3001) };
+    sentry__app_hang_flamegraph_add_sample(fg, ips, 4);
+    TEST_CHECK(sentry__app_hang_flamegraph_is_truncated(fg));
+    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_frame_count(fg), 3);
+    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_node_count(fg), 3);
+    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_sample_count(fg), 1);
+
+    sentry_value_t graph
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+    check_valid(graph);
+    sentry_value_t outer = find_node(graph, roots(graph), "0x3001");
+    sentry_value_t middle = find_node(
+        graph, sentry_value_get_by_key(outer, "children"), "0x2001");
+    sentry_value_t inner = find_node(
+        graph, sentry_value_get_by_key(middle, "children"), "0x1100");
+    TEST_CHECK_INT_EQUAL(node_count(inner), 1);
+    TEST_CHECK(
+        sentry_value_is_null(sentry_value_get_by_key(inner, "children")));
     sentry_value_decref(graph);
     sentry__app_hang_flamegraph_free(fg);
 }

@@ -256,25 +256,44 @@ typedef enum {
     SAMPLING_TIMEOUT_REACHED,
     SAMPLING_PAUSED,
     SAMPLING_STOPPED,
+    SAMPLING_THREAD_GONE,
 } sampling_end_t;
+
+// `a + b`, or the largest time if that overflows: options such as a huge
+// `app_hang_timeout` must mean "never", not wrap around to "now".
+static uint64_t
+add_ms(uint64_t a, uint64_t b)
+{
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
 
 // Samples the hung thread every interval into `g_flamegraph`, until the hang
 // reaches `app_hang_timeout` with at least one sample, the hang ends (`*end_hb`
 // is then the heartbeat that ended it), detection is paused, or the watchdog
-// stops. A thread that cannot be sampled (e.g. in uninterruptible sleep) is
-// sampled past the timeout until one sample works, as a failed snapshot is
-// retried.
+// stops, or the thread exits. A thread that cannot be sampled (e.g. in
+// uninterruptible sleep) is sampled past the timeout until one sample works, as
+// a failed snapshot is retried.
 static sampling_end_t
 sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
 {
     sentry__app_hang_flamegraph_clear(g_flamegraph);
     g_first_count = 0;
-    const uint64_t deadline = hb + g_timeout_ms;
+    const uint64_t deadline = add_ms(hb, g_timeout_ms);
     uint64_t next = sentry__monotonic_time();
     for (;;) {
         void *ips[SENTRY_APP_HANG_MAX_FRAMES];
-        const size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
-            SENTRY_APP_HANG_SAMPLE_TIMEOUT_MS);
+        size_t n = 0;
+        switch (sentry__thread_state(tid)) {
+        case SENTRY_THREAD_GONE:
+            return SAMPLING_THREAD_GONE;
+        case SENTRY_THREAD_UNINTERRUPTIBLE:
+            // The sample's signal would only arrive when the wait ends.
+            break;
+        case SENTRY_THREAD_RUNNABLE:
+            n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
+                SENTRY_APP_HANG_SAMPLE_TIMEOUT_MS);
+            break;
+        }
         if (n > 0) {
             if (g_first_count == 0) {
                 memcpy(g_first_ips, ips, n * sizeof(void *));
@@ -282,7 +301,13 @@ sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
             }
             sentry__app_hang_flamegraph_add_sample(g_flamegraph, ips, n);
         }
-        next += g_interval_ms;
+        next = add_ms(next, g_interval_ms);
+        const uint64_t sampled_at = sentry__monotonic_time();
+        if (next < sampled_at) {
+            // A sample took longer than the interval: start the next interval
+            // now, rather than sampling back to back to catch up.
+            next = add_ms(sampled_at, g_interval_ms);
+        }
         for (;;) {
             if (!sentry__app_hang_is_active()) {
                 return SAMPLING_STOPPED;
@@ -392,6 +417,9 @@ sample_and_report(sentry_app_hang_latch_t latch)
     case SAMPLING_STOPPED:
         // Closing or crashing: the samples are lost, as a snapshot would be.
         break;
+    case SAMPLING_THREAD_GONE:
+        SENTRY_DEBUG("app-hang: the watched thread exited, dropping samples");
+        break;
     }
 }
 
@@ -404,6 +432,14 @@ start_sampling(const sentry_options_t *options)
     g_threshold_ms = options->app_hang_sampling_threshold
         ? options->app_hang_sampling_threshold
         : 1;
+    if (g_threshold_ms > g_timeout_ms) {
+        // Sampling would start after the hang is due to be reported.
+        SENTRY_WARNF("app-hang: sampling threshold of %llu ms is above "
+                     "`app_hang_timeout`, sampling from %llu ms",
+            (unsigned long long)g_threshold_ms,
+            (unsigned long long)g_timeout_ms);
+        g_threshold_ms = g_timeout_ms;
+    }
     g_interval_ms = options->app_hang_sampling_interval;
     // One sample per interval from the threshold to the timeout, each up to
     // SENTRY_APP_HANG_MAX_FRAMES deep.
@@ -411,8 +447,8 @@ start_sampling(const sentry_options_t *options)
         ? (g_timeout_ms - g_threshold_ms) / g_interval_ms + 1
         : 1;
     const size_t nodes = samples
-            > SENTRY_APP_HANG_MAX_FLAMEGRAPH_NODES / SENTRY_APP_HANG_MAX_FRAMES
-        ? SENTRY_APP_HANG_MAX_FLAMEGRAPH_NODES
+            > SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES / SENTRY_APP_HANG_MAX_FRAMES
+        ? SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES
         : (size_t)samples * SENTRY_APP_HANG_MAX_FRAMES;
     g_flamegraph = sentry__app_hang_flamegraph_new(
         nodes, SENTRY_APP_HANG_FLAMEGRAPH_MAX_FRAMES);
@@ -444,7 +480,7 @@ next_wait_ms(uint64_t last_fired_hb)
         // Wake up when sampling should start, not up to a poll interval later.
         const uint64_t hb = sentry__app_hang_current_latch().last_heartbeat_ms;
         if (hb != 0 && hb != last_fired_hb) {
-            const uint64_t start_at = hb + g_threshold_ms;
+            const uint64_t start_at = add_ms(hb, g_threshold_ms);
             const uint64_t now = sentry__monotonic_time();
             if (start_at <= now) {
                 return 1;
