@@ -293,7 +293,7 @@ void sentry__filelock_free(sentry_filelock_t *lock);
  * Create a new file-writer, which is a stateful abstraction over the
  * OS-specific file-handle and a byte counter.
  */
-sentry_filewriter_t *sentry__filewriter_new(const sentry_path_t *path);
+MUST_USE sentry_filewriter_t *sentry__filewriter_new(const sentry_path_t *path);
 
 /**
  * Writes a buffer to the file behind the handle stored in the filewriter.

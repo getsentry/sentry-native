@@ -122,6 +122,10 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
         return 0;
     }
     ips[size++] = (void *)(uintptr_t)*ip;
+#        if defined(_MSC_VER)
+#            pragma warning(push)
+#            pragma warning(disable : 6320) // guards against corrupt frames
+#        endif
     while (size < max_frames) {
         DWORD64 control_pc = *ip;
 #        if defined(_M_ARM64)
@@ -183,6 +187,9 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
         }
         ips[size++] = (void *)(uintptr_t)*ip;
     }
+#        if defined(_MSC_VER)
+#            pragma warning(pop)
+#        endif
     return size;
 }
 
@@ -250,10 +257,10 @@ sentry__thread_stackwalk(
             s.exception_ptrs = ep;
             // NOTE: the shared dbghelp unwinder drives StackWalk64 with
             // GetCurrentThread() (the watchdog's pseudo-handle), not the
-            // suspended target thread. On x86 (frame-pointer mode),
-            // StackWalk64 may use the thread handle for register updates, so
-            // cross-thread unwinding there needs the target handle threaded
-            // through the unwinder. x64 and ARM64 walk a copy instead.
+            // suspended target thread. The walk is CONTEXT-driven and reads
+            // the target's stack from the shared process address space, so
+            // the captured IPs are correct on x86 and ARM64EC, which walk in
+            // place. x64 and ARM64 walk a copy instead.
             n = sentry_unwind_stack_from_ucontext(&s, ips, max);
 #    endif
         } else {
@@ -286,8 +293,11 @@ get_thread_name(DWORD tid, char *name, size_t name_size)
     static GetThreadDescription_t get_thread_description
         = (GetThreadDescription_t)-1;
     if (get_thread_description == (GetThreadDescription_t)-1) {
-        get_thread_description = (GetThreadDescription_t)GetProcAddress(
-            GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription");
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        get_thread_description = kernel32
+            ? (GetThreadDescription_t)GetProcAddress(
+                  kernel32, "GetThreadDescription")
+            : NULL;
     }
 
     name[0] = '\0';

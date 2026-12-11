@@ -871,6 +871,9 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "trace")) {
         sentry_options_set_logger_level(options, SENTRY_LEVEL_TRACE);
     }
+    if (has_arg(argc, argv, "warning")) {
+        sentry_options_set_logger_level(options, SENTRY_LEVEL_WARNING);
+    }
 
     if (has_arg(argc, argv, "attachment")) {
         // assuming the example / test is run directly from the cmake build

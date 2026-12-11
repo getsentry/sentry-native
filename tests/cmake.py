@@ -346,6 +346,7 @@ def cmake_build(cwd, targets, options):
 
         check_binary_version(Path(cwd) / "sentry.dll")
         check_binary_version(Path(cwd) / "sentry-wer.dll")
+        check_binary_version(Path(cwd) / "sentry-crash.exe")
         check_binary_version(Path(cwd) / "crashpad_wer.dll")
         check_binary_version(Path(cwd) / "crashpad_handler.exe")
 

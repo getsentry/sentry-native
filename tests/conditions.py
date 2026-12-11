@@ -5,7 +5,7 @@ import shutil
 is_aix = sys.platform == "aix" or sys.platform == "os400"
 is_android = int(os.environ.get("ANDROID_API") or "0")
 is_wine = bool(os.environ.get("TEST_WINE"))
-is_x86 = os.environ.get("TEST_X86")
+is_x86 = os.environ.get("TEST_X86") or os.environ.get("PROCESSOR_ARCHITECTURE") == "x86"
 is_arm32 = bool(os.environ.get("TEST_ARM32"))
 is_riscv = bool(os.environ.get("TEST_RISCV"))
 is_qemu = bool(os.environ.get("TEST_QEMU"))

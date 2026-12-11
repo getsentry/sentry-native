@@ -26,7 +26,14 @@ sentry__symbolize(
     HANDLE proc = sentry__init_dbghelp();
     size_t symbol_info_size
         = sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(WCHAR);
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6255) // fixed size of about 4 KB
+#    endif
     SYMBOL_INFOW *symbol_info = _alloca(symbol_info_size);
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
     memset(symbol_info, 0, symbol_info_size);
     symbol_info->MaxNameLen = MAX_SYM_NAME;
     symbol_info->SizeOfStruct = sizeof(SYMBOL_INFOW);
