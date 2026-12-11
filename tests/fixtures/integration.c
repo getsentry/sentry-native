@@ -894,7 +894,8 @@ main(int argc, char **argv)
     // timeout, when the hang is sent while still hung.
     if (has_arg(argc, argv, "app-hang-flamegraph")
         || has_arg(argc, argv, "app-hang-long-sampling")) {
-        sentry_options_set_enable_app_hang_flamegraphs(options, 1);
+        sentry_options_set_app_hang_mode(
+            options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
         sentry_options_set_app_hang_sampling_threshold(options, 50);
         sentry_options_set_app_hang_sampling_interval(options, 20);
     }
