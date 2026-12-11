@@ -751,7 +751,8 @@ SENTRY_TEST(app_hang_flamegraph_huge_interval)
 }
 
 #if SENTRY_APP_HANG_CAN_SAMPLE                                                 \
-    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID))
+    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)     \
+        || defined(SENTRY_PLATFORM_MACOS))
 SENTRY_THREAD_FN
 heartbeat_once(void *arg)
 {
@@ -764,7 +765,8 @@ heartbeat_once(void *arg)
 SENTRY_TEST(app_hang_flamegraph_thread_exits)
 {
 #if !SENTRY_APP_HANG_CAN_SAMPLE                                                \
-    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID))
+    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)    \
+        || defined(SENTRY_PLATFORM_MACOS))
     SKIP_TEST();
 #else
     // The watched thread exits: sampling stops and nothing is sent, even
@@ -784,6 +786,48 @@ SENTRY_TEST(app_hang_flamegraph_thread_exits)
 #endif
 }
 
+#if defined(SENTRY_PLATFORM_MACOS) && defined(__aarch64__)
+static volatile long g_plain_spinning;
+
+SENTRY_THREAD_FN
+plain_spinner(void *arg)
+{
+    (void)arg;
+    while (sentry__atomic_fetch(&g_plain_spinning)) {
+        volatile int x = 0;
+        for (int i = 0; i < 1000; i++) {
+            x += i;
+        }
+    }
+    return 0;
+}
+#endif
+
+SENTRY_TEST(app_hang_stackwalk_raw_return_addresses)
+{
+#if !defined(SENTRY_PLATFORM_MACOS) || !defined(__aarch64__)
+    SKIP_TEST();
+#else
+    // On arm64, every instruction is 4 bytes, so a raw return address is
+    // 4-byte aligned, while one adjusted by -1 never is.
+    sentry__atomic_store(&g_plain_spinning, 1);
+    sentry_threadid_t thread;
+    TEST_ASSERT(sentry__thread_spawn(&thread, plain_spinner, NULL) == 0);
+    uint64_t tid = 0;
+    pthread_threadid_np(thread, &tid);
+    sleep_ms(20);
+    void *ips[64];
+    const size_t n = sentry__thread_stackwalk(tid, ips, 64, 1000);
+    sentry__atomic_store(&g_plain_spinning, 0);
+    sentry__thread_join(thread);
+
+    TEST_CHECK(n >= 2);
+    for (size_t i = 0; i < n; i++) {
+        TEST_CHECK_((((uintptr_t)ips[i]) & 3) == 0, "frame %zu: %p", i, ips[i]);
+    }
+#endif
+}
+
 SENTRY_TEST(app_hang_thread_state)
 {
 #if !SENTRY_HAS_THREAD_STACKWALK
@@ -800,6 +844,12 @@ SENTRY_TEST(app_hang_thread_state)
     prctl(PR_SET_NAME, "State: D", 0, 0, 0);
     TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
     prctl(PR_SET_NAME, name, 0, 0, 0);
+#elif defined(SENTRY_PLATFORM_MACOS)
+    uint64_t self = 0;
+    pthread_threadid_np(NULL, &self);
+    TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
+    // No such thread: thread ids are never reused on macOS.
+    TEST_CHECK(sentry__thread_state(UINT64_MAX) == SENTRY_THREAD_GONE);
 #else
     TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_RUNNABLE);
 #endif
