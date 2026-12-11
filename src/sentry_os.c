@@ -1105,6 +1105,30 @@ sentry__get_os_context(void)
 #endif
 
 sentry_value_t
+sentry__get_device_context(void)
+{
+    const char *arch = NULL;
+#if defined(_M_AMD64) || defined(__x86_64__)
+    arch = "x86_64";
+#elif defined(_M_IX86) || defined(__i386__)
+    arch = "x86";
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    arch = "arm64";
+#elif defined(_M_ARM) || defined(__arm__)
+    arch = "arm";
+#elif defined(__riscv) && __riscv_xlen == 64
+    arch = "riscv64";
+#endif
+    if (!arch) {
+        return sentry_value_new_null();
+    }
+
+    sentry_value_t device = sentry_value_new_object();
+    sentry_value_set_by_key(device, "arch", sentry_value_new_string(arch));
+    return device;
+}
+
+sentry_value_t
 sentry__build_registers(const sentry_ucontext_t *uctx)
 {
     sentry_value_t registers = sentry_value_new_object();

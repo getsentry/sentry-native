@@ -1153,6 +1153,7 @@ native_backend_startup(
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
     close(state->ipc->message_fd[1]); // Daemon reads from this
     state->ipc->message_fd[1] = -1;
+    state->ipc->daemon_pid = state->daemon_pid;
 
     // Close unused eventfd ends in parent process
     // (eventfds are bidirectional, but we only use one direction per fd)

@@ -534,6 +534,50 @@ sentry__run_write_external(
     return write_envelope(run->external_path, envelope);
 }
 
+static void
+transfer_external_attachment_refs(const sentry_run_t *run,
+    const sentry_envelope_t *envelope,
+    int (*transfer)(const sentry_path_t *, const sentry_path_t *))
+{
+    size_t count = sentry__envelope_get_item_count(envelope);
+    for (size_t i = 0; i < count; i++) {
+        const sentry_envelope_item_t *item
+            = sentry__envelope_get_item(envelope, i);
+        sentry_attachment_ref_t ref;
+        if (!sentry__envelope_item_get_attachment_ref(item, &ref)) {
+            continue;
+        }
+        sentry_path_t *src
+            = sentry__path_join_filename(run->cache_path, ref.path);
+        sentry_path_t *dst
+            = sentry__path_join_filename(run->external_path, ref.path);
+        if (src && dst && sentry__path_is_file(src)
+            && !sentry__path_is_symlink(src)) {
+            if (transfer(src, dst) != 0) {
+                SENTRY_WARNF(
+                    "failed to transfer attachment-ref \"%s\"", src->path);
+            }
+        }
+        sentry__path_free(dst);
+        sentry__path_free(src);
+        sentry__attachment_ref_cleanup(&ref);
+    }
+}
+
+void
+sentry__run_move_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope)
+{
+    transfer_external_attachment_refs(run, envelope, sentry__path_rename);
+}
+
+void
+sentry__run_copy_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope)
+{
+    transfer_external_attachment_refs(run, envelope, sentry__path_copy);
+}
+
 bool
 sentry__run_write_cache(
     const sentry_run_t *run, const sentry_envelope_t *envelope, int retry_count)

@@ -948,8 +948,9 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
         // Wait for daemon to finish processing (keep process alive for
         // minidump), unless no daemon was there to notify
         bool processing_started = false;
-        int elapsed_ms = 0;
-        while (notified && elapsed_ms < SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS) {
+        uint64_t elapsed_ms = 0;
+        uint64_t timeout_ms = sentry__crash_handler_wait_timeout(ctx);
+        while (notified && elapsed_ms < timeout_ms) {
             long state = sentry__atomic_fetch(&ctx->state);
             if (state == SENTRY_CRASH_STATE_PROCESSING && !processing_started) {
                 // Daemon started processing (no logging - signal-safe)
@@ -1383,8 +1384,9 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
 
         // Wait for daemon to finish processing (keep process alive for
         // minidump)
-        int elapsed_ms = 0;
-        while (elapsed_ms < SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS) {
+        uint64_t elapsed_ms = 0;
+        uint64_t timeout_ms = sentry__crash_handler_wait_timeout(ctx);
+        while (elapsed_ms < timeout_ms) {
             long state = sentry__atomic_fetch(&ctx->state);
             if (state >= SENTRY_CRASH_STATE_PROCESSED) {
                 // Daemon already processed crash data (no logging - exception
