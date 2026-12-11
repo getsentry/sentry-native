@@ -14,6 +14,7 @@
 
 #if defined(SENTRY_PLATFORM_UNIX)
 #    include <poll.h>
+#    include <sys/wait.h>
 #endif
 
 static void
@@ -580,6 +581,11 @@ static bool
 notify_fallback(sentry_crash_ipc_t *ipc)
 {
     if (!ipc || ipc->notify_fd < 0) {
+        return false;
+    }
+
+    // an eventfd takes writes without a reader, so check for an exited daemon
+    if (ipc->daemon_pid > 0 && waitpid(ipc->daemon_pid, NULL, WNOHANG) != 0) {
         return false;
     }
 

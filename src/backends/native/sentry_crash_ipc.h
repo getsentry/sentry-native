@@ -146,6 +146,7 @@ typedef struct {
     char shm_name[SENTRY_CRASH_IPC_NAME_SIZE];
 #    endif
     sentry_mutex_t *init_mutex; // Process-wide initialization mutex
+    pid_t daemon_pid;
 #elif defined(SENTRY_PLATFORM_MACOS)
     int shm_fd;
     int notify_pipe[2]; // Pipe for crash notifications (fork-safe)
