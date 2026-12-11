@@ -83,8 +83,11 @@ sentry__app_hang_flamegraph_new(size_t max_nodes, size_t max_frames)
     if (max_frames > SENTRY_APP_HANG_FLAMEGRAPH_MAX_FRAMES) {
         max_frames = SENTRY_APP_HANG_FLAMEGRAPH_MAX_FRAMES;
     }
-    // Indices are written as int32 JSON numbers.
-    if (max_nodes == 0 || max_frames == 0 || max_nodes > INT32_MAX) {
+    // Also keeps the indices, written as int32 JSON numbers, in range.
+    if (max_nodes > SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES) {
+        max_nodes = SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES;
+    }
+    if (max_nodes == 0 || max_frames == 0) {
         return NULL;
     }
     // At most half full, so a free slot always ends a probe.
