@@ -576,7 +576,8 @@ SENTRY_TEST(app_hang_flamegraph_at_timeout)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 100, fake_stackwalk);
+    // A 500 ms timeout leaves room for coarse timers (macOS CI runners).
+    init_with_flamegraphs(&result, 500, fake_stackwalk);
 
     // Sampled from the threshold (10 ms) and reported at the timeout, while
     // the hang goes on, as the snapshot is without flamegraphs.
@@ -589,9 +590,9 @@ SENTRY_TEST(app_hang_flamegraph_at_timeout)
     TEST_CHECK_STRING_EQUAL(result.filename, "flamegraph.json");
     TEST_CHECK_STRING_EQUAL(result.content_type, "application/json");
     TEST_CHECK(result.flamegraph_samples >= 2);
-    TEST_CHECK(result.hang_ms >= 100);
+    TEST_CHECK(result.hang_ms >= 500);
     // Not held back until the hang ends, which it never does.
-    TEST_CHECK(result.hang_ms < 2000);
+    TEST_CHECK(result.hang_ms < 3000);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
@@ -622,13 +623,15 @@ SENTRY_TEST(app_hang_flamegraph_pause_drops_samples)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    // Without the pause, this hang would be reported at the 100 ms timeout.
-    init_with_flamegraphs(&result, 100, fake_stackwalk);
+    // Without the pause, this hang would be reported at the 1 s timeout, which
+    // a late wake-up on a slow machine cannot reach before the pause.
+    init_with_flamegraphs(&result, 1000, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
     sleep_ms(30);
     sentry_app_hang_pause();
-    sleep_ms(400);
+    // Past the timeout: a hang that was not dropped would have been sent.
+    sleep_ms(1500);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
 
     sentry_close();
