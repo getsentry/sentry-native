@@ -8,15 +8,6 @@
 
 #include <stdint.h>
 
-#if defined(SENTRY_PLATFORM_WINDOWS)
-#    include <windows.h>
-#elif defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
-#    include <sys/syscall.h>
-#    include <unistd.h>
-#else // SENTRY_PLATFORM_MACOS and other POSIX
-#    include <pthread.h>
-#endif
-
 bool
 sentry__app_hang_should_capture(
     uint64_t hb, uint64_t now, uint64_t timeout_ms, uint64_t last_fired_hb)
@@ -80,22 +71,6 @@ sentry__app_hang_is_paused(void)
     return sentry__atomic_fetch(&g_app_hang_paused) != 0;
 }
 
-uint64_t
-sentry__app_hang_current_tid(void)
-{
-#if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
-    return (uint64_t)syscall(SYS_gettid);
-#elif defined(SENTRY_PLATFORM_MACOS)
-    uint64_t tid = 0;
-    pthread_threadid_np(pthread_self(), &tid);
-    return tid;
-#elif defined(SENTRY_PLATFORM_WINDOWS)
-    return (uint64_t)GetCurrentThreadId();
-#else
-    return 0;
-#endif
-}
-
 sentry_app_hang_latch_t
 sentry__app_hang_current_latch(void)
 {
@@ -119,7 +94,7 @@ sentry_app_hang_heartbeat(void)
     if (!sentry__atomic_fetch(&g_app_hang_active)) {
         return;
     }
-    uint64_t tid = sentry__app_hang_current_tid();
+    uint64_t tid = sentry__current_tid();
 
     uint64_t target = sentry__atomic_fetch_u64(&g_target_tid);
     if (target == 0) {

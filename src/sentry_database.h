@@ -128,6 +128,21 @@ bool sentry__run_write_external(
     const sentry_run_t *run, const sentry_envelope_t *envelope);
 
 /**
+ * Move the files of the envelope's attachment-ref items from the cache to
+ * `<database>/external/`, next to the external envelope.
+ */
+void sentry__run_move_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope);
+
+/**
+ * Copy the files of the envelope's attachment-ref items from the cache to
+ * `<database>/external/`, next to the external envelope, and keep the cached
+ * ones.
+ */
+void sentry__run_copy_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope);
+
+/**
  * This will serialize and write the given session to disk into a file named:
  * `<database>/<uuid>.run/session.json`
  */

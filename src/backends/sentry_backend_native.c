@@ -938,6 +938,7 @@ native_backend_startup(
 
     // Pass debug logging setting to daemon
     ctx->debug_enabled = options->debug;
+    ctx->logger_level = (int)options->logger.logger_level;
     ctx->attach_screenshot = options->attach_screenshot;
     ctx->attach_session_replay = options->attach_session_replay;
     ctx->session_replay_duration = options->session_replay_duration;
@@ -1111,7 +1112,7 @@ native_backend_startup(
         state->ipc->message_fd[1], daemon_handler_path);
 #    elif defined(SENTRY_PLATFORM_WINDOWS)
     daemon_handler_path = resolve_handler_path(options);
-    uint64_t tid = (uint64_t)GetCurrentThreadId();
+    uint64_t tid = sentry__current_tid();
     state->daemon_pid
         = daemon_start(GetCurrentProcessId(), tid, state->ipc->event_handle,
             state->ipc->ready_event_handle, state->ipc->message_read_handle,
@@ -1152,6 +1153,7 @@ native_backend_startup(
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
     close(state->ipc->message_fd[1]); // Daemon reads from this
     state->ipc->message_fd[1] = -1;
+    state->ipc->daemon_pid = state->daemon_pid;
 
     // Close unused eventfd ends in parent process
     // (eventfds are bidirectional, but we only use one direction per fd)
@@ -1618,7 +1620,8 @@ set_user(void *data, sentry_value_t user)
         sentry_value_set_by_key(value, "id",
             sentry_value_new_string(state->options->run->installation_id));
     }
-    send_update(state, SENTRY_CRASH_IPC_MESSAGE_SET_USER, value);
+    send_update(state, SENTRY_CRASH_IPC_MESSAGE_SET_USER,
+        sentry_value_is_null(value) ? user : value);
     sentry_value_decref(value);
 }
 

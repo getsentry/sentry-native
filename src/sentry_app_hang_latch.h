@@ -14,7 +14,6 @@ typedef struct {
     uint64_t last_heartbeat_ms;
 } sentry_app_hang_latch_t;
 
-uint64_t sentry__app_hang_current_tid(void);
 sentry_app_hang_latch_t sentry__app_hang_current_latch(void);
 void sentry__app_hang_latch_reset(void);
 

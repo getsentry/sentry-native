@@ -340,7 +340,7 @@ sentry__winrwlock_free(sentry_rwlock_t *rwlock)
 #    define sentry__thread_init(ThreadId) *ThreadId = INVALID_HANDLE_VALUE
 #    define sentry__thread_spawn(ThreadId, Func, Data)                         \
         (*ThreadId = CreateThread(NULL, 0, Func, Data, 0, NULL),               \
-            *ThreadId == INVALID_HANDLE_VALUE ? 1 : 0)
+            *ThreadId ? 0 : (*ThreadId = INVALID_HANDLE_VALUE, 1))
 #    define sentry__thread_join(ThreadId)                                      \
         WaitForSingleObject(ThreadId, INFINITE)
 #    define sentry__thread_detach(ThreadId) (void)ThreadId
@@ -716,6 +716,14 @@ sentry__atomic_fetch_u64(sentry_atomic_u64_t *val)
  */
 int sentry__thread_setname(
     sentry_threadid_t thread_id, const char *thread_name);
+
+/**
+ * Returns the id of the current thread, in the id space of
+ * `sentry__thread_stackwalk` and `sentry__thread_list`.
+ *
+ * Safe to call from signal handlers.
+ */
+uint64_t sentry__current_tid(void);
 
 struct sentry_bgworker_s;
 typedef struct sentry_bgworker_s sentry_bgworker_t;

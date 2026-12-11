@@ -18,6 +18,7 @@ from .conditions import (
     is_android,
     is_qemu,
     is_wine,
+    is_x86,
 )
 
 
@@ -98,7 +99,7 @@ def test_static_lib(cmake):
             binary.seek(offset, 0)
             magic = binary.read(6)
             # https://docs.microsoft.com/en-us/windows/win32/debug/pe-format#signature-image-only
-            if os.environ.get("TEST_X86"):
+            if is_x86:
                 expected = b"PE\x00\x00\x4c\x01"  # IMAGE_FILE_MACHINE_I386
             elif os.environ.get("PROCESSOR_ARCHITECTURE") == "ARM64":
                 expected = b"PE\x00\x00\x64\xaa"  # IMAGE_FILE_MACHINE_ARM64

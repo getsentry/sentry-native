@@ -140,7 +140,7 @@ add_all_threads(sentry_value_t event, uint64_t hung_tid)
     sentry_value_set_by_key(exc, "thread_id", hung_id);
     sentry_event_add_thread(event, hung);
 
-    const uint64_t self_tid = sentry__app_hang_current_tid();
+    const uint64_t self_tid = sentry__current_tid();
     const uint64_t start = sentry__monotonic_time();
     const uint64_t deadline = start + SENTRY_APP_HANG_ALL_THREADS_BUDGET_MS;
     void *ips[SENTRY_APP_HANG_MAX_FRAMES];

@@ -1066,6 +1066,55 @@ SENTRY_TEST(attachment_ref_move)
     sentry_close();
 }
 
+SENTRY_TEST(attachment_ref_external)
+{
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_init(options);
+
+    sentry_uuid_t event_id
+        = sentry_uuid_from_string("c993afb6-b4ac-48a6-b61b-2558e601d65d");
+    sentry_value_t attachment = sentry_attachment_from_bytes(
+        "payload", strlen("payload"), "payload.bin");
+
+    sentry_envelope_t *envelope = sentry__envelope_new(NULL);
+    sentry__envelope_set_event_id(envelope, &event_id);
+    sentry_path_t *cached = NULL;
+    sentry_path_t *external = NULL;
+    SENTRY_WITH_OPTIONS (opts) {
+        TEST_CHECK(sentry__cache_attachment_ref(
+            envelope, attachment, opts->run->cache_path, NULL));
+        TEST_CHECK_INT_EQUAL(
+            sentry__path_create_dir_all(opts->run->external_path), 0);
+        cached = sentry__path_join_str(opts->run->cache_path,
+            "c993afb6-b4ac-48a6-b61b-2558e601d65d-payload.bin");
+        external = sentry__path_join_str(opts->run->external_path,
+            "c993afb6-b4ac-48a6-b61b-2558e601d65d-payload.bin");
+
+        // copy keeps the cached file
+        sentry__run_copy_external_attachment_refs(opts->run, envelope);
+        TEST_CHECK(sentry__path_is_file(cached));
+        TEST_CHECK(sentry__path_is_file(external));
+
+        sentry__path_remove(external);
+        sentry__run_move_external_attachment_refs(opts->run, envelope);
+        TEST_CHECK(!sentry__path_is_file(cached));
+        TEST_CHECK(sentry__path_is_file(external));
+    }
+
+    // the ref keeps its basename, now relative to the external envelope
+    TEST_ASSERT(sentry__envelope_get_item_count(envelope) == 1);
+    check_attachment_ref_item(envelope, 0, "payload.bin", NULL, NULL,
+        strlen("payload"), "c993afb6-b4ac-48a6-b61b-2558e601d65d-payload.bin");
+
+    sentry_envelope_free(envelope);
+    sentry__path_remove(external);
+    sentry__path_free(external);
+    sentry__path_free(cached);
+    sentry_value_decref(attachment);
+    sentry_close();
+}
+
 SENTRY_TEST(attachment_ref_cache_cleanup)
 {
     SENTRY_TEST_OPTIONS_NEW(options);
