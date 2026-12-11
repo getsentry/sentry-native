@@ -31,6 +31,7 @@
 - Native: fix signal chaining with `CHAIN_AT_START` in .NET JIT apps. ([#2364](https://github.com/getsentry/sentry-native/pull/2364))
 - Windows: support `SENTRY_THREAD_STACKWALK_MODE_ALL` for app-hang events on x86. ([#2387](https://github.com/getsentry/sentry-native/pull/2387))
 - Native: respect `logger_level` in the crash daemon log. ([#2391](https://github.com/getsentry/sentry-native/pull/2391))
+- Windows: fix truncated app-hang and crash stacktraces on ARM64EC, and support `SENTRY_THREAD_STACKWALK_MODE_ALL` there. ([#2401](https://github.com/getsentry/sentry-native/pull/2401))
 
 ## 1.0.0-beta.2
 
