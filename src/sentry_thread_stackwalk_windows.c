@@ -14,12 +14,13 @@
 #        include <tlhelp32.h>
 #    endif
 
-// x64 and ARM64 builds with table-based unwinding (`RtlVirtualUnwind`) walk a
+// MSVC and ClangCL builds for x64 and ARM64, which sample hung threads, walk a
 // copy of the stack after resuming the thread. Unwinding the suspended thread
 // in place can deadlock: `RtlLookupFunctionEntry` takes loader and function
-// table locks the suspended thread may hold. Other builds walk in place.
-#    if (defined(_MSC_VER) || defined(__clang__))                              \
-        && (defined(_M_AMD64) || defined(_M_ARM64)) && !defined(_M_ARM64EC)
+// table locks the suspended thread may hold. Other builds (x86, ARM64EC,
+// MinGW) walk in place, as before; the copy is not validated there.
+#    if defined(_MSC_VER) && (defined(_M_AMD64) || defined(_M_ARM64))          \
+        && !defined(_M_ARM64EC)
 #        define SENTRY_STACKWALK_FROM_COPY 1
 #        include "sentry_stack_copy.h"
 #    else
