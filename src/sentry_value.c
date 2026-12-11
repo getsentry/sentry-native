@@ -199,7 +199,7 @@ list_clone(const list_t *list)
         }
         memcpy(clone->items, list->items, sizeof(sentry_value_t) * list->len);
         for (size_t i = 0; i < list->len; i++) {
-            sentry_value_incref(clone->items[i]);
+            sentry_value_incref(list->items[i]);
         }
     }
     return clone;

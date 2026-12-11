@@ -9,6 +9,7 @@
 
 #include "sentry.h" // For sentry_minidump_mode_t
 #include "sentry_boot.h"
+#include "sentry_options.h"
 #include "sentry_os.h"
 #include "sentry_sync.h"
 #include "sentry_utils.h"
@@ -322,6 +323,7 @@ typedef struct {
     int thread_stackwalk_mode; // sentry_thread_stackwalk_mode_t
     uint32_t max_stack_capture_size;
     bool debug_enabled; // Debug logging enabled in parent process
+    int logger_level; // sentry_level_t
     bool attach_screenshot; // Screenshot attachment enabled in parent process
     bool attach_session_replay; // Session replay attachment enabled in parent
                                 // process
@@ -403,6 +405,25 @@ sentry__crash_context_init(sentry_crash_context_t *ctx)
     ctx->version = SENTRY_CRASH_VERSION;
     sentry__atomic_store(&ctx->state, SENTRY_CRASH_STATE_READY);
     sentry__atomic_store(&ctx->sequence, 0);
+}
+
+/**
+ * Returns how long the crashed app waits for the daemon. In
+ * `SENTRY_CRASH_UPLOAD_MODE_SYNC`, the shutdown timeout for uploading the crash
+ * comes on top of the crash handling deadline.
+ */
+static inline uint64_t
+sentry__crash_handler_wait_timeout(const sentry_crash_context_t *ctx)
+{
+    uint64_t timeout = SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS;
+    if (ctx->crash_upload_mode == SENTRY_CRASH_UPLOAD_MODE_ASYNC) {
+        return timeout;
+    }
+    uint64_t shutdown_timeout = ctx->shutdown_timeout != UINT64_MAX
+        ? ctx->shutdown_timeout
+        : SENTRY_DEFAULT_SHUTDOWN_TIMEOUT;
+    return shutdown_timeout <= UINT64_MAX - timeout ? timeout + shutdown_timeout
+                                                    : UINT64_MAX;
 }
 
 // Shared memory size: calculated at compile-time based on actual struct size

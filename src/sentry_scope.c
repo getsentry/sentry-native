@@ -492,6 +492,13 @@ get_global_scope(void)
             return NULL;
         }
         sentry_value_set_by_key(contexts, "os", sentry__get_os_context());
+        // the Android SDK adds its device context only if none exists
+#ifndef SENTRY_PLATFORM_ANDROID
+        sentry_value_t device = sentry__get_device_context();
+        if (!sentry_value_is_null(device)) {
+            sentry_value_set_by_key(contexts, "device", device);
+        }
+#endif
 #if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)
         sentry_value_t wine_context = sentry__get_wine_context();
         if (!sentry_value_is_null(wine_context)) {

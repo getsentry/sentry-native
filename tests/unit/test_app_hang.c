@@ -44,7 +44,7 @@ SENTRY_TEST(app_hang_latch)
     // first heartbeat latches the calling thread + records a timestamp
     sentry_app_hang_heartbeat();
     l = sentry__app_hang_current_latch();
-    TEST_CHECK(l.target_tid == sentry__app_hang_current_tid());
+    TEST_CHECK(l.target_tid == sentry__current_tid());
     TEST_CHECK(l.target_tid != 0);
     uint64_t first = l.last_heartbeat_ms;
     TEST_CHECK(first != 0);

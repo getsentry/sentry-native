@@ -14,6 +14,7 @@
 
 #if defined(SENTRY_PLATFORM_UNIX)
 #    include <poll.h>
+#    include <sys/wait.h>
 #endif
 
 static void
@@ -583,6 +584,11 @@ notify_fallback(sentry_crash_ipc_t *ipc)
         return false;
     }
 
+    // an eventfd takes writes without a reader, so check for an exited daemon
+    if (ipc->daemon_pid > 0 && waitpid(ipc->daemon_pid, NULL, WNOHANG) != 0) {
+        return false;
+    }
+
     // a pipe without a reader would raise SIGPIPE, the daemon is gone
     struct pollfd pfd = { .fd = ipc->notify_fd, .events = POLLOUT };
     if (poll(&pfd, 1, 0) == 1 && (pfd.revents & (POLLERR | POLLHUP))) {
@@ -1068,7 +1074,7 @@ sentry__crash_ipc_init_app(HANDLE init_mutex)
     ipc->init_mutex = init_mutex; // Use provided mutex (managed by backend)
 
     // Create named shared memory with unique name based on PID and thread ID
-    uint64_t tid = (uint64_t)GetCurrentThreadId();
+    uint64_t tid = sentry__current_tid();
     swprintf(ipc->shm_name, SENTRY_CRASH_IPC_NAME_SIZE,
         L"Local\\SentryCrash-%lu-%llx", GetCurrentProcessId(), tid);
 
@@ -1946,8 +1952,8 @@ sentry__crash_ipc_notify(sentry_crash_ipc_t *ipc)
     }
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
     // a crashed main thread can't attach the daemon
-    if (ipc->attach_on_main_thread && syscall(SYS_gettid) == getpid()
-        && !daemon_ready(ipc)) {
+    if (ipc->attach_on_main_thread
+        && sentry__current_tid() == (uint64_t)getpid() && !daemon_ready(ipc)) {
         return false;
     }
 #endif
