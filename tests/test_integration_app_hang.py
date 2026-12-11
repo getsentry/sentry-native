@@ -145,9 +145,9 @@ def test_app_hang_flamegraph_http(cmake, httpserver):
     exc = app_hang_exception(event)
     # Sentry picks the stack from the flamegraph.
     assert "stacktrace" not in exc
-    # Sent at the timeout (1 s), while still hung: the hang lasts 3 s.
+    # Sent at the timeout (1 s), while still hung: the hang lasts 5 s.
     hang_ms = int(re.search(r"(\d+) ms", exc["value"]).group(1))
-    assert 1000 <= hang_ms < 3000
+    assert 1000 <= hang_ms < 5000
 
     items = flamegraph_items(envelope)
     assert len(items) == 1
@@ -215,7 +215,10 @@ def test_app_hang_flamegraph_unsupported(cmake, httpserver):
 )
 def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
     """A crash on the hung thread while it is being sampled is reported as
-    usual. The samples are lost: no hang is sent, now or on the next run."""
+    usual, and the samples are lost: no hang is sent, now or on the next run.
+
+    The crash comes long before the timeout, so this does not show that the
+    crash stops sampling (inproc and crashpad do not stop the monitor)."""
     tmp_path = cmake([EXE], {"SENTRY_BACKEND": backend})
     crash_path = (
         "/api/123456/minidump/" if backend == "crashpad" else "/api/123456/envelope/"
@@ -257,7 +260,9 @@ def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
 @pytest.mark.skipif(not can_sample, reason="hang sampling is Linux only")
 def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     """Closing the SDK while a hang is being sampled doesn't wait for sampling
-    to finish (here until the 60 s timeout) and drops the samples."""
+    to finish (here until the 60 s timeout). No hang can be sent before the
+    timeout, so the "nothing sent" check only catches samples flushed early;
+    the time check is the one that matters."""
     tmp_path = cmake([EXE], {"SENTRY_BACKEND": "none"})
     httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
@@ -273,6 +278,6 @@ def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     elapsed = time.monotonic() - started
 
     assert interrupted_count(stdout) >= min_samples
-    # The hang lasts 3 s; waiting for the timeout would take a minute.
+    # The hang lasts 5 s; waiting for the timeout would take a minute.
     assert elapsed < 30
     assert not app_hang_events(received_envelopes(httpserver))

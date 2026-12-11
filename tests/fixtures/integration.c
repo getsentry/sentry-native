@@ -1499,10 +1499,10 @@ main(int argc, char **argv)
 
         // Block the monitored thread past the configured timeout so the
         // watchdog samples this hung thread and captures an AppHang event.
-        // With `app-hang-crash`, crash mid-hang: past the timeout, while
-        // flamegraph sampling is still running.
+        // With `app-hang-crash`, crash mid-hang, while flamegraph sampling
+        // is still running (`app-hang-long-sampling`'s timeout comes later).
         const bool crash = has_arg(argc, argv, "app-hang-crash");
-        const int interrupted = hang_for_ms(crash ? 1500 : 3000);
+        const int interrupted = hang_for_ms(crash ? 1500 : 5000);
         printf("app-hang: interrupted %d times\n", interrupted);
         fflush(stdout);
         if (crash) {
