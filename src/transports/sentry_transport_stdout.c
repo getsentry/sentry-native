@@ -27,7 +27,14 @@ sentry_transport_new_default(void)
 {
 #ifdef SENTRY_PLATFORM_WINDOWS
     fflush(stdout);
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6031) // nothing to do on failure
+#    endif
     _setmode(_fileno(stdout), _O_BINARY);
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
 #endif
     return sentry_transport_new(print_envelope);
 }

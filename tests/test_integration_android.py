@@ -77,6 +77,7 @@ def test_native_android(cmake):
         assert device["model"] == getprop("ro.product.model")
         assert device["model_id"] == getprop("ro.build.id")
         assert device["family"] == device["model"].split(" ")[0]
+        assert device["arch"]
 
         # the daemon unwinds the unedited frame-pointer capture with CFI
         frames = event["exception"]["values"][0]["stacktrace"]["frames"]

@@ -47,6 +47,10 @@ sentry__unwind_stack_dbghelp(
     if (!addr) {
         // unwind tables without DbgHelp or symbol loading
         CONTEXT walk = *uctx->exception_ptrs.ContextRecord;
+#    if defined(_M_ARM64EC)
+        // RtlVirtualUnwind faults on the extended state this copy lacks
+        walk.ContextFlags &= ~(CONTEXT_XSTATE & ~CONTEXT_AMD64);
+#    endif
 #    if defined(_M_ARM64)
         DWORD64 *ip = &walk.Pc;
         DWORD64 *sp = &walk.Sp;
@@ -60,6 +64,10 @@ sentry__unwind_stack_dbghelp(
         } else {
             return 0;
         }
+#    if defined(_MSC_VER)
+#        pragma warning(push)
+#        pragma warning(disable : 6320) // guards against corrupt frames
+#    endif
         while (size < max_frames) {
             DWORD64 control_pc = *ip;
 #    if defined(_M_ARM64)
@@ -67,6 +75,8 @@ sentry__unwind_stack_dbghelp(
             if (walk.ContextFlags & CONTEXT_UNWOUND_TO_CALL) {
                 control_pc -= 4;
             }
+#    endif
+#    if defined(_M_ARM64) || defined(_M_ARM64EC)
             DWORD64 previous_ip = *ip;
 #    endif
             DWORD64 image_base = 0;
@@ -86,6 +96,12 @@ sentry__unwind_stack_dbghelp(
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                     break;
                 }
+#    if defined(_M_ARM64EC)
+            } else if (RtlIsEcCode(walk.Rip)) {
+                // ARM64EC leaf functions return through LR as on ARM64
+                walk.Rip = ((ARM64EC_NT_CONTEXT *)&walk)->Lr;
+                walk.ContextFlags |= CONTEXT_UNWOUND_TO_CALL;
+#    endif
             } else {
 #    if defined(_M_ARM64)
                 walk.Pc = walk.Lr;
@@ -112,7 +128,7 @@ sentry__unwind_stack_dbghelp(
             ) {
                 break;
             }
-#    if defined(_M_ARM64)
+#    if defined(_M_ARM64) || defined(_M_ARM64EC)
             if (*sp < previous_sp
                 || (*sp == previous_sp && *ip == previous_ip)) {
 #    else
@@ -122,9 +138,16 @@ sentry__unwind_stack_dbghelp(
             }
             ptrs[size++] = (void *)(uintptr_t)*ip;
         }
+#    if defined(_MSC_VER)
+#        pragma warning(pop)
+#    endif
         return size;
     }
 #endif
+
+    if (!uctx) {
+        return 0;
+    }
 
     sentry__init_dbghelp();
 

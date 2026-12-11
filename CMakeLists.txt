@@ -951,11 +951,16 @@ elseif(SENTRY_BACKEND_NATIVE)
 	get_target_property(SENTRY_SOURCES sentry SOURCES)
 	# Exclude integrations that are not needed in the daemon
 	list(FILTER SENTRY_SOURCES EXCLUDE REGEX "[/\\\\]integrations[/\\\\]")
+	# Exclude the version resource of the shared library, the daemon gets its own
+	list(FILTER SENTRY_SOURCES EXCLUDE REGEX "\\.rc$")
 
 	# Create daemon executable with same SDK sources
 	add_executable(sentry-crash
 		${SENTRY_SOURCES}
 	)
+	if(WIN32)
+		sentry_add_version_resource(sentry-crash "Crash Daemon")
+	endif()
 
 	# Add daemon-only sources not built into libsentry.so
 	sentry_target_sources_cwd(sentry-crash SUBDIR src

@@ -15,8 +15,6 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -34,50 +32,6 @@ static sentry_mutex_t g_mutex = SENTRY__MUTEX_INIT;
 static sentry_value_t g_modules = { 0 };
 
 static sentry_slice_t LINUX_GATE = { "linux-gate.so", 13 };
-
-bool
-sentry__mmap_file(sentry_mmap_t *rv, const char *path)
-{
-    int fd = sentry__elf_open(path);
-    if (fd < 0) {
-        goto fail;
-    }
-
-    struct stat sb;
-    if (fstat(fd, &sb) != 0) {
-        goto fail;
-    }
-
-    rv->len = sb.st_size;
-    if (rv->len == 0) {
-        goto fail;
-    }
-
-    rv->ptr = mmap(NULL, rv->len, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (rv->ptr == MAP_FAILED) {
-        goto fail;
-    }
-
-    close(fd);
-
-    return true;
-
-fail:
-    if (fd >= 0) {
-        close(fd);
-    }
-    rv->ptr = NULL;
-    rv->len = 0;
-    return false;
-}
-
-void
-sentry__mmap_close(sentry_mmap_t *m)
-{
-    munmap(m->ptr, m->len);
-    m->ptr = NULL;
-    m->len = 0;
-}
 
 /**
  * Checks that `start_offset` + `size` is a valid contiguous mapping in the
@@ -153,13 +107,19 @@ static bool
 sentry__module_read_safely(void *dst, const sentry_module_t *module,
     uint64_t start_offset, uint64_t size)
 {
+    if (module->is_file) {
+        uint64_t offset = module->offset_in_inode + start_offset;
+        off_t file_offset = (off_t)offset;
+        if (offset < start_offset || file_offset < 0
+            || (uint64_t)file_offset != offset) {
+            return false;
+        }
+        return pread(module->fd, dst, (size_t)size, file_offset)
+            == (ssize_t)size;
+    }
     void *src = sentry__module_get_addr(module, start_offset, size);
     if (!src) {
         return false;
-    }
-    if (module->is_mmapped) {
-        memcpy(dst, src, (size_t)size);
-        return true;
     }
     return read_safely(dst, src, (size_t)size);
 }
@@ -291,7 +251,35 @@ sentry__procmaps_parse_module_line(
     return consumed;
 }
 
-static const uint8_t *
+/**
+ * Returns the GNU build ID from the notes at `offset` inside the `module`, in
+ * a buffer that the caller must free, or NULL if there is none.
+ */
+static uint8_t *
+get_code_id_from_notes(const sentry_module_t *module, uint64_t offset,
+    uint64_t size, size_t alignment, size_t *size_out)
+{
+    if (size == 0 || size > SENTRY_ELF_MAX_METADATA_SECTION_SIZE) {
+        return NULL;
+    }
+    uint8_t *notes = sentry_malloc((size_t)size);
+    if (!notes) {
+        return NULL;
+    }
+    const uint8_t *code_id = NULL;
+    if (sentry__module_read_safely(notes, module, offset, size)) {
+        code_id = sentry__elf_find_note(notes, (size_t)size, alignment,
+            NT_GNU_BUILD_ID, "GNU", 4, size_out);
+    }
+    if (!code_id) {
+        sentry_free(notes);
+        return NULL;
+    }
+    memmove(notes, code_id, *size_out);
+    return notes;
+}
+
+static uint8_t *
 get_code_id_from_program_header(const sentry_module_t *module, size_t *size_out)
 {
     *size_out = 0;
@@ -300,12 +288,8 @@ get_code_id_from_program_header(const sentry_module_t *module, size_t *size_out)
     ELF_PROGRAM_HEADER_ITER(
         // we are only interested in notes
         if (header.p_type == PT_NOTE) {
-            void *segment_addr = sentry__module_get_addr(
-                module, header.p_offset, header.p_filesz);
-            ENSURE(segment_addr);
-            const uint8_t *code_id
-                = sentry__elf_find_note(segment_addr, header.p_filesz,
-                    header.p_align, NT_GNU_BUILD_ID, "GNU", 4, size_out);
+            uint8_t *code_id = get_code_id_from_notes(module, header.p_offset,
+                header.p_filesz, header.p_align, size_out);
             if (code_id) {
                 return code_id;
             }
@@ -365,19 +349,15 @@ fail:
         }                                                                      \
     }
 
-static const uint8_t *
+static uint8_t *
 get_code_id_from_note_section(const sentry_module_t *module, size_t *size_out)
 {
     *size_out = 0;
 
     ELF_SECTION_ITER(
         if (header.sh_type == SHT_NOTE && strcmp(name, ".note") == 0) {
-            void *segment_addr = sentry__module_get_addr(
-                module, header.sh_offset, header.sh_size);
-            ENSURE(segment_addr);
-            const uint8_t *code_id
-                = sentry__elf_find_note(segment_addr, header.sh_size,
-                    header.sh_addralign, NT_GNU_BUILD_ID, "GNU", 4, size_out);
+            uint8_t *code_id = get_code_id_from_notes(module, header.sh_offset,
+                header.sh_size, header.sh_addralign, size_out);
             if (code_id) {
                 return code_id;
             }
@@ -389,14 +369,13 @@ fail:
 static sentry_uuid_t
 get_code_id_from_text_section(const sentry_module_t *module)
 {
-    const uint8_t *text = NULL;
+    uint8_t text[4096];
     size_t text_size = 0;
 
     ELF_SECTION_ITER(
         if (header.sh_type == SHT_PROGBITS && strcmp(name, ".text") == 0) {
-            text = sentry__module_get_addr(
-                module, header.sh_offset, header.sh_size);
-            ENSURE(text);
+            ENSURE(sentry__module_read_safely(text, module, header.sh_offset,
+                MIN(header.sh_size, sizeof(text))));
             text_size = header.sh_size;
             break;
         })
@@ -425,8 +404,7 @@ sentry__procmaps_read_ids_from_elf(
 {
     // try to get the debug id from the elf headers of the loaded modules
     size_t code_id_size;
-    const uint8_t *code_id
-        = get_code_id_from_program_header(module, &code_id_size);
+    uint8_t *code_id = get_code_id_from_program_header(module, &code_id_size);
     sentry_uuid_t uuid = sentry_uuid_nil();
 
     if (code_id) {
@@ -449,6 +427,7 @@ sentry__procmaps_read_ids_from_elf(
             uuid = get_code_id_from_text_section(module);
         }
     }
+    sentry_free(code_id);
 
     // the usage of these is described here:
     // https://getsentry.github.io/symbolicator/advanced/symbol-server-compatibility/#identifiers
@@ -483,7 +462,7 @@ sentry__procmaps_module_to_value(const sentry_module_t *module)
     // apparently does not load the complete file into memory. Or at
     // least, the section headers which are located at the end of the
     // file are not loaded, and we would be poking into invalid memory.
-    // To be safe, we mmap the complete file from disk, so we have the
+    // To be safe, we read the relevant part from disk, so we have the
     // on-disk layout, and are independent of how the runtime linker
     // would load or re-order any sections. The exception here is the
     // linux-gate, which is not an actual file on disk, so we actually
@@ -492,25 +471,22 @@ sentry__procmaps_module_to_value(const sentry_module_t *module)
         sentry__procmaps_read_ids_from_elf(mod_val, module);
     } else {
         char *filename = sentry__slice_to_owned(module->file);
-        sentry_mmap_t mm;
-        if (!sentry__mmap_file(&mm, filename)) {
-            sentry_free(filename);
+        int fd = sentry__elf_open(filename);
+        sentry_free(filename);
+        if (fd < 0) {
             sentry_value_decref(mod_val);
             return sentry_value_new_null();
         }
-        sentry_free(filename);
 
-        sentry_module_t mmapped_module;
-        memset(&mmapped_module, 0, sizeof(sentry_module_t));
-        mmapped_module.is_mmapped = true;
-        mmapped_module.num_mappings = 1;
-        mmapped_module.mappings[0].addr
-            = (uint64_t)(uintptr_t)mm.ptr + module->offset_in_inode;
-        mmapped_module.mappings[0].size = mm.len - module->offset_in_inode;
+        sentry_module_t file_module;
+        memset(&file_module, 0, sizeof(sentry_module_t));
+        file_module.is_file = true;
+        file_module.fd = fd;
+        file_module.offset_in_inode = module->offset_in_inode;
 
-        sentry__procmaps_read_ids_from_elf(mod_val, &mmapped_module);
+        sentry__procmaps_read_ids_from_elf(mod_val, &file_module);
 
-        sentry__mmap_close(&mm);
+        close(fd);
     }
 
     return mod_val;
