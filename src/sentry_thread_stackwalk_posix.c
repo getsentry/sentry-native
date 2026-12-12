@@ -219,6 +219,74 @@ deadline_after(uint64_t timeout_ms)
     return ts;
 }
 
+// Reads `/proc/self/task/<tid>/status` into `buf` with open/read: this runs
+// before every sample, and stdio would allocate. Returns the length, or -1
+// with `errno` set.
+static ssize_t
+read_thread_status(uint64_t tid, char *buf, size_t size)
+{
+    char status_path[64];
+    snprintf(status_path, sizeof(status_path), "/proc/self/task/%llu/status",
+        (unsigned long long)tid);
+    int fd = open(status_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    ssize_t len = read(fd, buf, size - 1);
+    const int error = errno;
+    close(fd);
+    errno = error;
+    if (len >= 0) {
+        buf[len] = '\0';
+    }
+    return len;
+}
+
+// The value of a field of the status file, or NULL. Fields start a line: the
+// first line, `Name:`, holds the thread's name, which can contain anything.
+static const char *
+status_field(const char *status, const char *field)
+{
+    const size_t field_len = strlen(field);
+    for (const char *line = status; line && *line;) {
+        if (strncmp(line, field, field_len) == 0) {
+            const char *value = line + field_len;
+            while (*value == ' ' || *value == '\t') {
+                value++;
+            }
+            return value;
+        }
+        line = strchr(line, '\n');
+        if (line) {
+            line++;
+        }
+    }
+    return NULL;
+}
+
+sentry_thread_state_t
+sentry__thread_state(uint64_t tid)
+{
+    char status[4096];
+    if (read_thread_status(tid, status, sizeof(status)) < 0) {
+        return errno == ENOENT || errno == ESRCH ? SENTRY_THREAD_GONE
+                                                 : SENTRY_THREAD_RUNNABLE;
+    }
+    const char *state = status_field(status, "State:");
+    if (!state) {
+        return SENTRY_THREAD_RUNNABLE;
+    }
+    switch (*state) {
+    case 'D':
+        return SENTRY_THREAD_UNINTERRUPTIBLE;
+    case 'Z':
+    case 'X':
+        return SENTRY_THREAD_GONE;
+    default:
+        return SENTRY_THREAD_RUNNABLE;
+    }
+}
+
 // A signal from an earlier sample is still pending on a thread that blocks the
 // signal or does not run. Waiting for it again would only use up the timeout
 // and queue one more signal. `SigBlk` cannot be used instead: tools such as
@@ -226,28 +294,15 @@ deadline_after(uint64_t timeout_ms)
 static bool
 is_signal_pending(uint64_t tid)
 {
-    // Reads with open/read and a stack buffer: this runs before every sample,
-    // and stdio would allocate.
-    char status_path[64];
-    snprintf(status_path, sizeof(status_path), "/proc/self/task/%llu/status",
-        (unsigned long long)tid);
-    int fd = open(status_path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return false;
-    }
     char status[4096];
-    ssize_t len = read(fd, status, sizeof(status) - 1);
-    close(fd);
-    if (len <= 0) {
+    if (read_thread_status(tid, status, sizeof(status)) <= 0) {
         return false;
     }
-    status[len] = '\0';
-    const char *sig_pnd = strstr(status, "SigPnd:");
+    const char *sig_pnd = status_field(status, "SigPnd:");
     if (!sig_pnd) {
         return false;
     }
-    unsigned long long pending
-        = strtoull(sig_pnd + sizeof("SigPnd:") - 1, NULL, 16);
+    unsigned long long pending = strtoull(sig_pnd, NULL, 16);
     return pending & (1ULL << (SENTRY_APP_HANG_SIGNAL - 1));
 }
 

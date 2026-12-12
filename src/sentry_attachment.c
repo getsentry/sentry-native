@@ -67,8 +67,10 @@ sentry_attachment_set_type_n(
                 attachment_type, SENTRY_ATTACHMENT_TYPE_MINIDUMP)) {
             sentry_attachment_set_content_type(
                 attachment, "application/octet-stream");
-        } else if (sentry__string_eq(attachment_type,
-                       SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY)) {
+        } else if (sentry__string_eq(
+                       attachment_type, SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY)
+            || sentry__string_eq(
+                attachment_type, SENTRY_ATTACHMENT_TYPE_FLAMEGRAPH)) {
             sentry_attachment_set_content_type(attachment, "application/json");
         }
     }

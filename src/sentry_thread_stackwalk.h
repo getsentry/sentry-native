@@ -31,6 +31,21 @@
 // Android only).
 size_t sentry__thread_stackwalk(uint64_t target_tid, void **ips_out,
     size_t max_frames, uint64_t timeout_ms);
+
+typedef enum {
+    // Can be sampled, as far as is known.
+    SENTRY_THREAD_RUNNABLE,
+    // In uninterruptible sleep (state D, e.g. waiting for disk I/O): on Linux
+    // and Android, a sample's signal is only delivered when the wait ends.
+    SENTRY_THREAD_UNINTERRUPTIBLE,
+    // Exited.
+    SENTRY_THREAD_GONE,
+} sentry_thread_state_t;
+
+// What a sample of the thread could do now. Linux and Android read the
+// thread's status; other platforms report `SENTRY_THREAD_RUNNABLE`. Does not
+// allocate or lock.
+sentry_thread_state_t sentry__thread_state(uint64_t tid);
 #endif
 
 #if SENTRY_HAS_THREAD_LIST
