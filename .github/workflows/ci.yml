@@ -390,6 +390,13 @@ jobs:
         run: |
           sudo dpkg --add-architecture riscv64
           sudo apt-get update
+          # pin multiarch libgcc/libstdc++ to the riscv64 versions
+          arch="${CC%%-*}"
+          version="$(apt-cache policy "libstdc++6:$arch" | sed -n 's/^  Candidate: //p')"
+          sudo apt-get install -y --allow-downgrades \
+            gcc-${version%%.*}-base{,:$arch}=$version \
+            libgcc-s1{,:$arch}=$version \
+            libstdc++6{,:$arch}=$version
           sudo apt-get install -y \
             cmake \
             gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
