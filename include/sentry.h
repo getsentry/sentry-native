@@ -3506,11 +3506,13 @@ typedef enum {
  *
  * On Linux, each sample interrupts the hung thread with a signal, so a
  * blocking call such as `nanosleep` or `poll` in that thread may return early
- * with `EINTR`.
+ * with `EINTR`. On macOS, the thread is suspended for each sample instead, and
+ * its blocking calls are not interrupted.
  *
- * The flamegraph mode is supported on Linux. On other platforms, hangs are
- * reported as snapshots and a warning is logged. Only has an effect if app-hang
- * detection is enabled via `sentry_options_set_enable_app_hang_tracking`.
+ * The flamegraph mode is supported on Linux and macOS. On other platforms,
+ * hangs are reported as snapshots and a warning is logged. Only has an effect
+ * if app-hang detection is enabled via
+ * `sentry_options_set_enable_app_hang_tracking`.
  */
 SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_mode(
     sentry_options_t *opts, sentry_app_hang_mode_t mode);
