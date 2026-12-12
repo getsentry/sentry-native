@@ -1,6 +1,8 @@
 sentry_target_sources_cwd(sentry
 	sentry_alloc.c
 	sentry_alloc.h
+	sentry_app_hang_flamegraph.c
+	sentry_app_hang_flamegraph.h
 	sentry_app_hang_latch.c
 	sentry_app_hang_latch.h
 	sentry_app_hang_monitor.c
