@@ -17,8 +17,6 @@ struct sentry_backend_s {
     void (*shutdown_func)(sentry_backend_t *);
     void (*free_func)(sentry_backend_t *);
     void (*except_func)(sentry_backend_t *, const struct sentry_ucontext_s *);
-    void (*flush_scope_func)(
-        sentry_backend_t *, const sentry_options_t *options);
     // called with the session lock held whenever the current session starts
     // (its initial update already sent, so `init` is false), syncs its user
     // or ends; `session` is NULL once it ended
