@@ -17,6 +17,7 @@
 #include "sentry_envelope.h"
 #include "sentry_hint.h"
 #include "sentry_options.h"
+#include "sentry_os.h"
 #include "sentry_path.h"
 #include "sentry_process.h"
 #include "sentry_random.h"
@@ -821,6 +822,18 @@ sentry__capture_event(
             if (options->attach_stacktrace) {
                 attach_current_stacktrace(event);
             }
+            // the Android SDK adds its device context only if none exists
+#ifndef SENTRY_PLATFORM_ANDROID
+            sentry_value_t memory = sentry__get_memory_context(0);
+            sentry_value_t contexts
+                = sentry_value_get_by_key(event, "contexts");
+            if (sentry_value_is_null(contexts)) {
+                sentry_value_set_by_key(event, "contexts", memory);
+            } else {
+                sentry__value_merge_objects(contexts, memory);
+                sentry_value_decref(memory);
+            }
+#endif
             event = sentry__prepare_event(options, event, local_scope);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
             event = sentry__invoke_before_send(options, event, hint);
