@@ -19,6 +19,8 @@
 #        include <mach-o/dyld.h>
 #        include <pthread.h>
 #        include <signal.h>
+#    elif defined(SENTRY_PLATFORM_WINDOWS)
+#        include <windows.h>
 #    else
 #        include <unistd.h>
 #    endif
@@ -214,21 +216,36 @@ static size_t g_first_count = 0;
 static char *
 main_executable_name(void)
 {
+#        if defined(SENTRY_PLATFORM_WINDOWS)
+    wchar_t wpath[MAX_PATH];
+    const DWORD wlen = GetModuleFileNameW(NULL, wpath, MAX_PATH);
+    if (wlen == 0 || wlen >= MAX_PATH) {
+        return NULL;
+    }
+    const wchar_t *wname = wpath;
+    for (const wchar_t *c = wpath; *c; c++) {
+        if (*c == L'\\' || *c == L'/') {
+            wname = c + 1;
+        }
+    }
+    return sentry__string_from_wstr(wname);
+#        else
     char path[4096];
-#        if defined(SENTRY_PLATFORM_MACOS)
+#            if defined(SENTRY_PLATFORM_MACOS)
     uint32_t size = sizeof(path);
     if (_NSGetExecutablePath(path, &size) != 0) {
         return NULL;
     }
-#        else
+#            else
     const ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
     if (len <= 0) {
         return NULL;
     }
     path[len] = '\0';
-#        endif
+#            endif
     const char *slash = strrchr(path, '/');
     return sentry__string_clone(slash ? slash + 1 : path);
+#        endif
 }
 
 static void
