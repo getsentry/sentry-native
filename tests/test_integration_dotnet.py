@@ -13,6 +13,8 @@ from tests.conditions import (
     has_native,
     is_android,
     is_arm32,
+    is_qemu,
+    is_riscv,
     is_tsan,
     is_wine,
     is_x86,
@@ -22,7 +24,8 @@ from tests.conditions import (
 project_fixture_path = pathlib.Path("tests/fixtures/dotnet_signal")
 
 pytestmark = pytest.mark.skipif(
-    is_wine, reason=".NET signal tests do not support Windows targets under Wine"
+    is_wine or (is_riscv and is_qemu),
+    reason=".NET signal tests do not support Wine or emulated RISC-V targets",
 )
 
 
@@ -73,6 +76,14 @@ def run_dotnet_unhandled_managed_exception(tmp_path):
 
 def run_dotnet_native_crash(tmp_path):
     return run_dotnet(tmp_path, ["native-crash"])
+
+
+def run_dotnet_divide_by_zero(tmp_path):
+    return run_dotnet(tmp_path, ["divide-by-zero"])
+
+
+def run_dotnet_stack_overflow(tmp_path):
+    return run_dotnet(tmp_path, ["stack-overflow"])
 
 
 @pytest.mark.skipif(
@@ -167,6 +178,34 @@ def test_dotnet_signals(cmake, backend):
         assert (database_path / "last_crash").exists()
         if backend != "native":
             assert_run_dir_with_envelope(database_path)
+        shutil.rmtree(database_path)
+
+        # this runs the dotnet program with the Native SDK and chain-at-start, when managed code divides by zero.
+        # CLR dispatches the `DivideByZeroException` on the current stack, not on the alternate signal stack.
+        dotnet_run = run_dotnet_divide_by_zero(tmp_path)
+        dotnet_run_stdout, dotnet_run_stderr = dotnet_run.communicate()
+
+        # the program handles the `DivideByZeroException`, so the Native SDK won't register a crash.
+        assert (
+            dotnet_run.returncode == 0
+        ), f"Divide by zero run failed.\nstdout:\n{dotnet_run_stdout}\nstderr:\n{dotnet_run_stderr}"
+        assert not (database_path / "last_crash").exists(), "A crash was registered"
+        assert_empty_run_dir(database_path)
+
+        # this runs the dotnet program with the Native SDK and chain-at-start, when managed code overflows the stack.
+        # CLR aborts the program without returning, so the Native SDK captures the crash before chaining.
+        dotnet_run = run_dotnet_stack_overflow(tmp_path)
+        dotnet_run_stdout, dotnet_run_stderr = dotnet_run.communicate()
+
+        assert dotnet_run.returncode != 0
+        assert any(
+            message in dotnet_run_stderr
+            for message in (
+                "crash has been captured",
+                "Envelope written successfully",
+            )
+        ), f"Stack overflow run failed.\nstdout:\n{dotnet_run_stdout}\nstderr:\n{dotnet_run_stderr}"
+        assert (database_path / "last_crash").exists()
     finally:
         shutil.rmtree(project_fixture_path / ".sentry-native", ignore_errors=True)
         shutil.rmtree(project_fixture_path / "bin", ignore_errors=True)

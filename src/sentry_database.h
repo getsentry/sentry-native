@@ -18,12 +18,15 @@ typedef struct sentry_run_s {
     long retain; // (atomic) bool
     long require_user_consent; // (atomic) bool
     long user_consent; // (atomic) sentry_user_consent_t
+    long offline_mode; // (atomic) bool
     char *installation_id;
 } sentry_run_t;
 
 /**
- * This function will check the user consent, and return `true` if uploads
- * should *not* be sent to the sentry server, and be discarded instead.
+ * This function will check the user consent and offline mode, and return `true`
+ * if uploads should *not* be sent to the sentry server. Whether a blocked
+ * envelope is cached or discarded is decided by
+ * `sentry__submit_envelope`.
  *
  * This is a lock-free variant of `sentry__should_skip_upload`, safe to call
  * from worker threads while the options are locked during SDK shutdown.
@@ -37,6 +40,12 @@ void sentry__run_load_user_consent(
     sentry_run_t *run, const sentry_path_t *database_path);
 
 /**
+ * Loads the persisted offline mode (`<database>/offline-mode`) into the run.
+ */
+void sentry__run_load_offline_mode(
+    sentry_run_t *run, const sentry_path_t *database_path);
+
+/**
  * Loads or creates the persisted installation ID. The file
  * `<database>/installation_id` stores the ID on line 1 and the DSN's public key
  * on line 2. If the stored key matches, the ID is reused; otherwise a new one
@@ -44,6 +53,9 @@ void sentry__run_load_user_consent(
  *
  * An ID that has to be created comes from the first integration providing
  * `installation_id_func`, or is a random UUIDv4 if none does.
+ *
+ * An ID set in the options is used as-is, or none if empty, without touching
+ * the file.
  */
 void sentry__run_load_installation_id(
     sentry_run_t *run, const sentry_options_t *options);
@@ -116,6 +128,21 @@ void sentry__cache_attachment_refs(sentry_envelope_t *envelope,
  * `<database>/external/<event-uuid>.envelope`
  */
 bool sentry__run_write_external(
+    const sentry_run_t *run, const sentry_envelope_t *envelope);
+
+/**
+ * Move the files of the envelope's attachment-ref items from the cache to
+ * `<database>/external/`, next to the external envelope.
+ */
+void sentry__run_move_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope);
+
+/**
+ * Copy the files of the envelope's attachment-ref items from the cache to
+ * `<database>/external/`, next to the external envelope, and keep the cached
+ * ones.
+ */
+void sentry__run_copy_external_attachment_refs(
     const sentry_run_t *run, const sentry_envelope_t *envelope);
 
 /**
