@@ -10,6 +10,7 @@
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
 - Native/Windows: capture stowed exceptions and their call stacks in WinUI crashes. ([#2395](https://github.com/getsentry/sentry-native/pull/2395))
+- Add `sentry_options_set_installation_id` to override or disable the persisted installation ID, which is used as the default user ID of events and the distinct ID of sessions. ([#2312](https://github.com/getsentry/sentry-native/pull/2312))
 - Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
 
 **Fixes**:
@@ -31,6 +32,7 @@
 - Apple: fix duplicate modules after re-initializing the SDK. ([#2373](https://github.com/getsentry/sentry-native/pull/2373))
 - Fix `DivideByZeroException` handling and stack overflow capture in .NET apps with `CHAIN_AT_START`. ([#2369](https://github.com/getsentry/sentry-native/pull/2369), [#2370](https://github.com/getsentry/sentry-native/pull/2370))
 - Native: fix signal chaining with `CHAIN_AT_START` in .NET JIT apps. ([#2364](https://github.com/getsentry/sentry-native/pull/2364))
+- Retry TUS attachment uploads on the next launch after running out of memory instead of dropping the attachment. ([#2380](https://github.com/getsentry/sentry-native/pull/2380))
 - Windows: support `SENTRY_THREAD_STACKWALK_MODE_ALL` for app-hang events on x86. ([#2387](https://github.com/getsentry/sentry-native/pull/2387))
 - Native: respect `logger_level` in the crash daemon log. ([#2391](https://github.com/getsentry/sentry-native/pull/2391))
 - Native: wait up to `shutdown_timeout` for crash uploads in sync crash upload mode, such as in ephemeral containers. ([#2396](https://github.com/getsentry/sentry-native/pull/2396))
