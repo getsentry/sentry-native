@@ -9,6 +9,7 @@
 **Features**:
 
 - Native/Windows: capture WinUI crashes that bypass the unhandled exception filter, such as crashes and unhandled errors on the UI thread. ([#2346](https://github.com/getsentry/sentry-native/pull/2346))
+- Native/Windows: capture stowed exceptions and their call stacks in WinUI crashes. ([#2395](https://github.com/getsentry/sentry-native/pull/2395))
 - Add `sentry_options_set_installation_id` to override or disable the persisted installation ID, which is used as the default user ID of events and the distinct ID of sessions. ([#2312](https://github.com/getsentry/sentry-native/pull/2312))
 - Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
 
