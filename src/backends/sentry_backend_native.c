@@ -367,6 +367,7 @@ wer_register_module(uint64_t app_tid, const sentry_options_t *options)
  * Native backend state
  */
 typedef struct {
+    // keep first (unit tests read it through backend->data)
     sentry_crash_ipc_t *ipc;
     pid_t daemon_pid;
     sentry_path_t *run_path;

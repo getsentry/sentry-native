@@ -4,6 +4,7 @@ import os
 import subprocess
 import pytest
 import re
+import shutil
 import statistics
 import sys
 import socket
@@ -42,15 +43,20 @@ def pytest_generate_tests(metafunc):
         metafunc.parametrize("unittest", enumerate_unittests())
 
 
-# retry known intermittent deadlocks in Breakpad tests (#1502)
+# runs before xdist reads `xdist_group`
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items):
     for item in items:
         params = getattr(getattr(item, "callspec", None), "params", {})
+        # retry known intermittent deadlocks in Breakpad tests (#1502)
         if "breakpad" in item.name or any(
             isinstance(value, dict) and value.get("SENTRY_BACKEND") == "breakpad"
             for value in params.values()
         ):
             item.add_marker(pytest.mark.flaky(max_runs=3))
+        # WER and its `WerFault.exe` processes are machine-wide
+        if "with_wer" in item.keywords:
+            item.add_marker(pytest.mark.xdist_group("wer"))
 
 
 @pytest.fixture(scope="session")
@@ -133,6 +139,50 @@ def pytest_addoption(parser):
 def pytest_runtest_setup(item):
     if "with_wer" in item.keywords and not item.config.getoption("--with_wer"):
         pytest.skip("need --with_wer to run this test")
+    if sys.platform == "win32" and item.config.getoption("--with_wer"):
+        # WER ignores crashes in processes that inherit SEM_NOGPFAULTERRORBOX,
+        # which keeps the crashes of other tests out of the machine-wide WER
+        SEM_NOGPFAULTERRORBOX = 0x2
+        kernel32 = ctypes.windll.kernel32
+        mode = kernel32.GetErrorMode() | SEM_NOGPFAULTERRORBOX
+        if "with_wer" in item.keywords:
+            mode &= ~SEM_NOGPFAULTERRORBOX
+        kernel32.SetErrorMode(mode)
+
+
+def pytest_runtest_teardown(item):
+    # unlike `pytest.exit()`, xdist forwards this from its workers
+    if tests.cmake.stop_reason:
+        item.session.shouldfail = tests.cmake.stop_reason
+
+
+# runs before xdist turns `-n` into workers
+@pytest.hookimpl(wrapper=True)
+def pytest_cmdline_main(config):
+    if hasattr(config, "workerinput"):
+        # workers parse the original args, which lack the implied `--dist`
+        config.option.loadgroup = config.workerinput["loadgroup"]
+    elif config.pluginmanager.hasplugin("xdist") and config.option.numprocesses:
+        files = [os.path.basename(arg.split("::")[0]) for arg in config.args]
+        if "benchmark.py" in files:
+            # benchmarks report from the process that runs them
+            config.option.numprocesses = 0
+        elif config.option.dist in ("no", "load"):
+            config.option.dist = "loadgroup"
+    return (yield)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    node.workerinput["loadgroup"] = node.config.option.dist == "loadgroup"
+
+
+# `-n auto` runs a worker per CPU like `nproc`, not per physical core
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers(config):
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count()
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -142,11 +192,9 @@ def pytest_configure(config):
         "markers",
         "with_wer: mark test to only run when WER testing is enabled",
     )
-    if sys.platform == "win32" and config.getoption("--with_wer"):
-        # WER ignores crashes in processes that inherit SEM_NOGPFAULTERRORBOX
-        SEM_NOGPFAULTERRORBOX = 0x2
-        kernel32 = ctypes.windll.kernel32
-        kernel32.SetErrorMode(kernel32.GetErrorMode() & ~SEM_NOGPFAULTERRORBOX)
+    # clear coverage once before xdist workers write their own
+    if not hasattr(config, "workerinput") and config.getoption("dist", "no") != "no":
+        shutil.rmtree(os.path.join(tests.sourcedir, "coverage"), ignore_errors=True)
 
 
 @pytest.fixture
@@ -267,6 +315,30 @@ def pytest_sessionfinish(session, exitstatus):
         with open(json_path, "w") as f:
             benchmarks = [_get_benchmark(name, "\n") for name in gbenchmarks.keys()]
             json.dump(benchmarks, f, indent=2)
+    # hand the build stats of xdist workers to the controller
+    if hasattr(session.config, "workeroutput"):
+        session.config.workeroutput["build_stats"] = [
+            (
+                source_dir and str(source_dir),
+                config,
+                stats["seconds"],
+                sorted(stats["targets"]),
+                sorted(stats["tests"]),
+            )
+            for (source_dir, config), stats in build_stats.items()
+        ]
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    rows = getattr(node, "workeroutput", {}).get("build_stats", [])
+    for source_dir, config, seconds, targets, nodeids in rows:
+        stats = build_stats.setdefault(
+            (source_dir, config), {"seconds": 0, "targets": set(), "tests": set()}
+        )
+        stats["seconds"] += seconds
+        stats["targets"].update(targets)
+        stats["tests"].update(nodeids)
 
 
 def pytest_sessionstart(session):

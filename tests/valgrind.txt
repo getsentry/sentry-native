@@ -38,6 +38,17 @@
     fun:test_sentry_task_queue
 }
 {
+    pthread stack possibly lost in initial_scope_rollback_after_startup_failure
+    Memcheck:Leak
+    fun:calloc
+    ...
+    fun:pthread_create*
+    ...
+    fun:sentry__bgworker_start
+    ...
+    fun:test_sentry_options_initial_scope_rollback_after_startup_failure
+}
+{
     # writes of uninit buffers with padding or foreign-stack pointers lead to false-positive during stack unwinding
    libunwind writes buffers we do not manage
    Memcheck:Param

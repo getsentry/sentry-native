@@ -815,6 +815,8 @@ def test_tus_crash_native(cmake, httpserver):
                 "log",
                 "large-attachment",
                 "async-crash-upload",
+                "shutdown-timeout",
+                "30000",
                 "crash",
             ],
             env=env,

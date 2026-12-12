@@ -1,3 +1,5 @@
+import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -10,8 +12,9 @@ from collections import Counter, deque
 from pathlib import Path
 
 import pytest
+from filelock import FileLock
 
-from . import adb, exe_name, lib_name
+from . import adb, android_tmp, exe_name, kill_processes, lib_name
 from .conditions import has_sccache
 from .build_config import (
     get_android_config,
@@ -23,6 +26,7 @@ from .build_config import (
 # give up the whole run when the same build error repeats this many times
 build_error_limit = int(os.environ.get("SENTRY_TEST_BUILD_ERROR_LIMIT") or 0)
 build_errors = Counter()
+stop_reason = None
 
 # build errors as annotated on CI
 with open(Path(__file__).parent.parent / ".github" / "problem-matchers.json") as f:
@@ -57,6 +61,11 @@ class CMake:
     def __init__(self, factory):
         self.runs = dict()
         self.factory = factory
+        self.pushed = None
+        # xdist workers share builds in the session root
+        self.shared = None
+        if os.environ.get("PYTEST_XDIST_WORKER"):
+            self.shared = factory.getbasetemp().parent / "cmake"
 
     def compile(self, targets, options=None, cflags=None, source_dir=None):
         # We build in tmp for all of our tests. Disable the warning MSVC generates to not clutter the build logs.
@@ -77,16 +86,29 @@ class CMake:
         # cache the build configuration
         if key not in self.runs:
             cwd = self.factory.mktemp("cmake")
-            cmake_configure(cwd, options, cflags, source_dir)
-            cmake_build(cwd, targets, options)
+            with self.build_dir(key, cwd) as (build_dir, configured):
+                # leave out the wait for other workers
+                start = time.monotonic()
+                if not configured:
+                    cmake_configure(build_dir, options, cflags, source_dir)
+                with self.build_jobs() as jobs:
+                    cmake_build(build_dir, targets, options, jobs)
             self.runs[key] = (cwd, set(targets))
         else:
             # build missing targets incrementally
             cwd, built_targets = self.runs[key]
             new_targets = [t for t in targets if t not in built_targets]
             if new_targets:
-                cmake_build(cwd, new_targets, options)
+                with self.build_dir(key, cwd) as (build_dir, _):
+                    start = time.monotonic()
+                    with self.build_jobs() as jobs:
+                        cmake_build(build_dir, new_targets, options, jobs)
                 built_targets.update(new_targets)
+                self.pushed = None
+
+        if self.shared and os.environ.get("ANDROID_API") and self.pushed != key:
+            adb("push", "./", android_tmp, cwd=cwd, check=True)
+            self.pushed = key
 
         stats = build_stats.setdefault(
             key, {"seconds": 0, "targets": set(), "tests": set()}
@@ -98,7 +120,16 @@ class CMake:
         build_tmp_path = cwd
 
         # ensure that there are no left-overs from previous runs
-        shutil.rmtree(build_tmp_path / ".sentry-native", ignore_errors=True)
+        database = build_tmp_path / ".sentry-native"
+        if database.exists():
+            try:
+                shutil.rmtree(database)
+            except OSError:
+                # leftover processes, such as a crashpad handler, hold files open
+                kill_processes(build_tmp_path)
+                shutil.rmtree(database)
+        if os.environ.get("ANDROID_API"):
+            adb("shell", f"rm -rf {android_tmp}/.sentry-native", check=True)
 
         # Inject a sub-path into the temporary build directory as the CWD for all tests to verify UTF-8 path handling.
         if os.environ.get("UTF8_TEST_CWD"):
@@ -110,11 +141,53 @@ class CMake:
 
         return build_tmp_path
 
+    @contextlib.contextmanager
+    def build_dir(self, key, cwd):
+        if self.shared is None:
+            yield cwd, False
+            return
+
+        build_dir = self.shared / hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+        self.shared.mkdir(exist_ok=True)
+        with FileLock(f"{build_dir}.lock"):
+            configured = build_dir.exists()
+            build_dir.mkdir(exist_ok=True)
+            try:
+                yield build_dir, configured
+            except BaseException:
+                # let the next worker configure from scratch
+                if not configured:
+                    shutil.rmtree(build_dir, ignore_errors=True)
+                raise
+            # run from a copy of the outputs to keep the databases apart
+            for src in build_dir.iterdir():
+                dst = cwd / src.name
+                if not src.is_dir() and not os.path.lexists(dst):
+                    shutil.copy2(src, dst, follow_symlinks=False)
+
+    @contextlib.contextmanager
+    def build_jobs(self):
+        if self.shared is None:
+            yield None
+            return
+        # share the CPUs with the builds that other xdist workers are running
+        marker = self.shared / f"{os.environ['PYTEST_XDIST_WORKER']}.building"
+        others = len(list(self.shared.glob("*.building")))
+        marker.touch()
+        try:
+            cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+            yield max(1, cpus // (others + 1))
+        finally:
+            marker.unlink(missing_ok=True)
+
     def destroy(self):
         sourcedir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
         coveragedir = os.path.join(sourcedir, "coverage")
+        # xdist workers write to their own subdirectory
+        if os.environ.get("PYTEST_XDIST_WORKER"):
+            coveragedir = os.path.join(coveragedir, os.environ["PYTEST_XDIST_WORKER"])
         shutil.rmtree(coveragedir, ignore_errors=True)
-        os.mkdir(coveragedir)
+        os.makedirs(coveragedir)
 
         if "llvm-cov" in os.environ.get("RUN_ANALYZER", ""):
 
@@ -271,7 +344,8 @@ def cmake_configure(cwd, options, cflags=None, source_dir=None):
             raise pytest.fail.Exception("cmake configure failed") from None
 
 
-def cmake_build(cwd, targets, options):
+def cmake_build(cwd, targets, options, jobs=None):
+    global stop_reason
     __tracebackhide__ = True
 
     source_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -299,6 +373,8 @@ def cmake_build(cwd, targets, options):
     for target in targets:
         buildcmd.extend(["--target", target])
     buildcmd.append("--parallel")
+    if jobs:
+        buildcmd.append(str(jobs))
     if "CMAKE_BUILD_TYPE" in options:
         buildcmd.extend(["--config", options["CMAKE_BUILD_TYPE"]])
     if "code-checker" in os.environ.get("RUN_ANALYZER", ""):
@@ -310,13 +386,29 @@ def cmake_build(cwd, targets, options):
             "--build",
             " ".join(buildcmd),
         ]
+    priority = {}
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        # keep builds from starving the tests of other xdist workers
+        if sys.platform == "win32":
+            priority["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            cache = Path(cwd, "CMakeCache.txt").read_text(errors="replace")
+            if "CMAKE_GENERATOR:INTERNAL=Visual Studio" in cache:
+                # MSBuild raises its worker nodes to normal priority otherwise
+                buildcmd.extend(["--", "-lowPriority"])
+        else:
+            buildcmd = ["nice", *buildcmd]
 
     print("{} > {}".format(cwd, " ".join(buildcmd)), flush=True)
     errors = set()
     if build_error_limit:
         lines = deque(maxlen=max(map(len, problem_matchers)))
         with subprocess.Popen(
-            buildcmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            buildcmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            **priority,
         ) as process:
             for line in process.stdout:
                 sys.stdout.buffer.write(line)
@@ -331,13 +423,14 @@ def cmake_build(cwd, targets, options):
                         errors.add(tuple(g for m in matches for g in m.groups()))
         returncode = process.returncode
     else:
-        returncode = subprocess.run(buildcmd, cwd=cwd, env=env).returncode
+        returncode = subprocess.run(buildcmd, cwd=cwd, env=env, **priority).returncode
     if returncode != 0:
         build_errors.update(errors)
         if any(build_errors[e] >= build_error_limit for e in errors):
-            reason = f"cmake build failed {build_error_limit} times with the same error"
-            print(f"::error::{reason}", flush=True)
-            pytest.exit(reason, returncode=pytest.ExitCode.TESTS_FAILED)
+            stop_reason = (
+                f"cmake build failed {build_error_limit} times with the same error"
+            )
+            print(f"::error::{stop_reason}", flush=True)
         raise pytest.fail.Exception("cmake build failed") from None
 
     # check if the DLL and EXE artifacts contain version-information
@@ -388,9 +481,10 @@ def cmake_build(cwd, targets, options):
         print("{} > {}".format(cwd, " ".join(checkcmd)), flush=True)
         subprocess.run(checkcmd, cwd=cwd, check=True)
 
-    if os.environ.get("ANDROID_API"):
+    # xdist workers push their own copy of the output in `compile()`
+    if os.environ.get("ANDROID_API") and not os.environ.get("PYTEST_XDIST_WORKER"):
         # copy the output to the android image via adb
-        adb("push", "./", "/data/local/tmp", cwd=cwd, check=True)
+        adb("push", "./", android_tmp, cwd=cwd, check=True)
 
 
 def configure_clang_cl(config_cmd: list[str]):
