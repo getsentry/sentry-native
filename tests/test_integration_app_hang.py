@@ -90,16 +90,21 @@ def interrupted_count(stdout):
     """How often the fixture's hang was interrupted by a sample."""
     match = re.search(rb"app-hang: interrupted (\d+) times", stdout)
     assert match, "the fixture did not finish its hang"
+    # Temporary: measures CI's counts before raising `min_samples`.
+    print(f"app-hang measurement: interrupted {int(match.group(1))} times")
     return int(match.group(1))
 
 
 def total_samples(flamegraph):
     nodes = flamegraph["nodes"]
-    return sum(
+    count = sum(
         nodes[root]["sample_count"]
         for tree in flamegraph["trees"]
         for root in tree["roots"]
     )
+    # Temporary: measures CI's counts before raising `min_samples`.
+    print(f"app-hang measurement: {count} samples")
+    return count
 
 
 def test_app_hang_http(cmake, httpserver):
@@ -215,7 +220,7 @@ def test_app_hang_flamegraph_unsupported(cmake, httpserver):
 )
 def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
     """A crash on the hung thread while it is being sampled is reported as
-    usual, and the samples are lost: no hang is sent, now or on the next run.
+    usual, and the samples are lost: no hang is sent.
 
     The crash comes long before the timeout, so this does not show that the
     crash stops sampling (inproc and crashpad do not stop the monitor)."""
@@ -236,8 +241,7 @@ def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
             stdout=subprocess.PIPE,
             wait_for_daemon=backend == "native",
         ).stdout
-        # inproc and breakpad send the crash on the next run. For all
-        # backends, this also shows that no hang is left behind.
+        # inproc and breakpad send the crash on the next run.
         run(tmp_path, EXE, ["log", "no-setup"], env=env)
     assert waiting.result
 
