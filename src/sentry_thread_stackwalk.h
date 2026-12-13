@@ -43,8 +43,9 @@ typedef enum {
 } sentry_thread_state_t;
 
 // What a sample of the thread could do now. Linux and Android read the
-// thread's status; other platforms report `SENTRY_THREAD_RUNNABLE`. Does not
-// allocate or lock.
+// thread's status. macOS reports `SENTRY_THREAD_GONE` for a thread that is no
+// longer listed, else `SENTRY_THREAD_RUNNABLE`; other platforms always report
+// `SENTRY_THREAD_RUNNABLE`. Does not allocate or lock.
 sentry_thread_state_t sentry__thread_state(uint64_t tid);
 #endif
 
