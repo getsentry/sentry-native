@@ -893,13 +893,13 @@ main(int argc, char **argv)
             has_arg(argc, argv, "app-hang-long-sampling") ? 60000 : 1000);
     }
 
-    // Sample the hang into a flamegraph, quickly: from 50 ms until the
-    // timeout, when the hang is sent while still hung.
+    // Sample the hang into a flamegraph, quickly: from 100 ms (the minimum)
+    // until the timeout, when the hang is sent while still hung.
     if (has_arg(argc, argv, "app-hang-flamegraph")
         || has_arg(argc, argv, "app-hang-long-sampling")) {
         sentry_options_set_app_hang_mode(
             options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
-        sentry_options_set_app_hang_sampling_threshold(options, 50);
+        sentry_options_set_app_hang_sampling_threshold(options, 100);
         sentry_options_set_app_hang_sampling_interval(options, 20);
     }
 
