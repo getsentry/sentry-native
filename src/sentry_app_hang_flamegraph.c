@@ -32,7 +32,7 @@ typedef struct {
 } flamegraph_node_t;
 
 struct sentry_app_hang_flamegraph_s {
-    void *mapping;
+    // `frames` is the start of the mapping that holds all three arrays.
     size_t mapping_size;
     // Distinct frame addresses, in the order they were first seen.
     uint64_t *frames;
@@ -95,9 +95,6 @@ sentry__app_hang_flamegraph_new(size_t max_nodes, size_t max_frames)
     while (slot_count < 2 * max_frames) {
         slot_count *= 2;
     }
-    if (max_nodes > (SIZE_MAX / 2) / sizeof(flamegraph_node_t)) {
-        return NULL;
-    }
     const size_t frames_size = max_frames * sizeof(uint64_t);
     const size_t nodes_size = max_nodes * sizeof(flamegraph_node_t);
     const size_t slots_size = slot_count * sizeof(uint32_t);
@@ -116,7 +113,6 @@ sentry__app_hang_flamegraph_new(size_t max_nodes, size_t max_frames)
         sentry_free(fg);
         return NULL;
     }
-    fg->mapping = mapping;
     fg->mapping_size = size;
     // The mapping is page- or malloc-aligned for the frames (8 bytes), and the
     // sizes before the nodes and slots are multiples of their 4-byte alignment,
@@ -137,7 +133,7 @@ sentry__app_hang_flamegraph_free(sentry_app_hang_flamegraph_t *fg)
     if (!fg) {
         return;
     }
-    unmap_memory(fg->mapping, fg->mapping_size);
+    unmap_memory(fg->frames, fg->mapping_size);
     sentry_free(fg);
 }
 
