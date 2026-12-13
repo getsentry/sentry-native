@@ -165,6 +165,24 @@ SENTRY_TEST(app_hang_flamegraph_recursion)
     sentry__app_hang_flamegraph_free(fg);
 }
 
+SENTRY_TEST(app_hang_flamegraph_ignores_empty_samples)
+{
+    sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
+    TEST_ASSERT(!!fg);
+    // A stackwalk that found nothing usable: only null addresses, or none.
+    void *nulls[] = { IP(0), IP(0) };
+    sentry__app_hang_flamegraph_add_sample(fg, nulls, 2);
+    sentry__app_hang_flamegraph_add_sample(fg, nulls, 0);
+
+    // Not samples: the sampling loop keeps trying, and nothing is sent.
+    TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_sample_count(fg), 0);
+    size_t len = 1;
+    TEST_CHECK(!sentry__app_hang_flamegraph_to_json(
+        fg, 1, sentry_value_new_null(), NULL, 0, &len));
+    TEST_CHECK_INT_EQUAL(len, 0);
+    sentry__app_hang_flamegraph_free(fg);
+}
+
 SENTRY_TEST(app_hang_flamegraph_keeps_raw_addresses)
 {
     sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
