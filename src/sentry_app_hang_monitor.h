@@ -2,6 +2,7 @@
 #define SENTRY_APP_HANG_MONITOR_H_INCLUDED
 
 #include "sentry_boot.h"
+#include "sentry_thread_stackwalk.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -40,13 +41,10 @@ struct sentry_options_s;
 // the snapshot mode. On macOS, the suspended thread is walked with kernel calls
 // only (`thread_get_state`, `mach_vm_read_overwrite`), so the walk cannot wait
 // on a lock the thread holds. On Windows x64 and ARM64, its stack is copied
-// while it is suspended and the copy is unwound after it is resumed; builds
-// without MSVC or ClangCL, x86 and Xbox take snapshots.
+// while it is suspended and the copy is unwound after it is resumed
+// (`SENTRY_STACKWALK_FROM_COPY`); other Windows builds take snapshots.
 #if (defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID))      \
-    || defined(SENTRY_PLATFORM_MACOS)                                          \
-    || (defined(SENTRY_PLATFORM_WINDOWS) && defined(_MSC_VER)                  \
-        && (defined(_M_AMD64) || defined(_M_ARM64)) && !defined(_M_ARM64EC)    \
-        && !defined(SENTRY_PLATFORM_XBOX))
+    || defined(SENTRY_PLATFORM_MACOS) || SENTRY_STACKWALK_FROM_COPY
 #    define SENTRY_APP_HANG_CAN_SAMPLE 1
 #else
 #    define SENTRY_APP_HANG_CAN_SAMPLE 0
