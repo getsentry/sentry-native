@@ -15,7 +15,6 @@ from .conditions import (
     has_http,
     has_native,
     is_qemu,
-    is_valgrind,
     is_wine,
     is_x86,
 )
@@ -47,9 +46,10 @@ interrupts_hang = sys.platform == "linux"
 # `nanosleep` is sampled with libc frames only.
 is_musl = sys.platform == "linux" and platform.libc_ver()[0] != "glibc"
 
-# Under valgrind, one sample can take most of the sampling window (as in the
-# `app_hang_flamegraph_end_to_end` unit test), so the tests accept one.
-min_samples = 1 if is_valgrind else 2
+# The fixture samples from 100 ms until the 1 s timeout, every 20 ms: about 45
+# samples. CI took 34 to 45 on Linux (valgrind and sanitizers included) and
+# Windows, and 7 to 13 on macOS, so 5 leaves room for a slower runner.
+min_samples = 5
 
 EXE = "sentry_test_integration"
 FLAMEGRAPH_TYPE = "event.flamegraph"
@@ -101,8 +101,6 @@ def interrupted_count(stdout):
     """How often the fixture's hang was interrupted by a sample."""
     match = re.search(rb"app-hang: interrupted (\d+) times", stdout)
     assert match, "the fixture did not finish its hang"
-    # Temporary: measures CI's counts before raising `min_samples`.
-    print(f"app-hang measurement: interrupted {int(match.group(1))} times")
     return int(match.group(1))
 
 
@@ -118,14 +116,11 @@ def assert_sampled(output):
 
 def total_samples(flamegraph):
     nodes = flamegraph["nodes"]
-    count = sum(
+    return sum(
         nodes[root]["sample_count"]
         for tree in flamegraph["trees"]
         for root in tree["roots"]
     )
-    # Temporary: measures CI's counts before raising `min_samples`.
-    print(f"app-hang measurement: {count} samples")
-    return count
 
 
 def test_app_hang_http(cmake, httpserver):
