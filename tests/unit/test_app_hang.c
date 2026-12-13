@@ -811,45 +811,65 @@ SENTRY_TEST(app_hang_flamegraph_thread_exits)
 #endif
 }
 
-#if defined(SENTRY_PLATFORM_MACOS) && defined(__aarch64__)
+#if defined(SENTRY_PLATFORM_MACOS)
 static volatile long g_plain_spinning;
+static void *volatile g_spin_return_address;
 
-SENTRY_THREAD_FN
-plain_spinner(void *arg)
+// Spins in a frame of its own, after recording where it returns to: the raw
+// return address the stackwalk must report for its caller's frame.
+__attribute__((noinline)) static void
+spin_in_helper(void)
 {
-    (void)arg;
+    g_spin_return_address = __builtin_return_address(0);
     while (sentry__atomic_fetch(&g_plain_spinning)) {
         volatile int x = 0;
         for (int i = 0; i < 1000; i++) {
             x += i;
         }
     }
+}
+
+SENTRY_THREAD_FN
+plain_spinner(void *arg)
+{
+    (void)arg;
+    spin_in_helper();
+    // Keeps the call above from becoming a tail call, which would leave no
+    // return address into this function.
+    __asm__ volatile("" ::: "memory");
     return 0;
 }
 #endif
 
 SENTRY_TEST(app_hang_stackwalk_raw_return_addresses)
 {
-#if !defined(SENTRY_PLATFORM_MACOS) || !defined(__aarch64__)
+#if !defined(SENTRY_PLATFORM_MACOS)
     SKIP_TEST();
 #else
-    // On arm64, every instruction is 4 bytes, so a raw return address is
-    // 4-byte aligned, while one adjusted by -1 never is.
+    // The unwinder subtracts 1 from return addresses; the stackwalk adds it
+    // back. The caller's frame must be the exact return address, on arm64 and
+    // x86_64 alike.
+    g_spin_return_address = NULL;
     sentry__atomic_store(&g_plain_spinning, 1);
     sentry_threadid_t thread;
     TEST_ASSERT(sentry__thread_spawn(&thread, plain_spinner, NULL) == 0);
     uint64_t tid = 0;
     pthread_threadid_np(thread, &tid);
-    sleep_ms(20);
+    for (int i = 0; i < 500 && !g_spin_return_address; i++) {
+        sleep_ms(2);
+    }
     void *ips[64];
     const size_t n = sentry__thread_stackwalk(tid, ips, 64, 1000);
     sentry__atomic_store(&g_plain_spinning, 0);
     sentry__thread_join(thread);
 
-    TEST_CHECK(n >= 2);
-    for (size_t i = 0; i < n; i++) {
-        TEST_CHECK_((((uintptr_t)ips[i]) & 3) == 0, "frame %zu: %p", i, ips[i]);
+    TEST_ASSERT(!!g_spin_return_address);
+    TEST_MSG("return address: %p, frames: %zu", g_spin_return_address, n);
+    bool found = false;
+    for (size_t i = 1; i < n; i++) {
+        found = found || ips[i] == g_spin_return_address;
     }
+    TEST_CHECK(found);
 #endif
 }
 
