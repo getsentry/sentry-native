@@ -368,6 +368,47 @@ make_module(const char *code_file, uint64_t addr, int32_t size)
     return module;
 }
 
+SENTRY_TEST(app_hang_flamegraph_module_edges)
+{
+    sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
+    TEST_ASSERT(!!fg);
+    // MyGame's first and last byte, the byte after it, and libc's first byte.
+    void *ips[] = { IP(0x10000), IP(0x10FFF), IP(0x11000), IP(0x12000) };
+    sentry__app_hang_flamegraph_add_sample(fg, ips, 4);
+
+    sentry_value_t modules = sentry_value_new_list();
+    sentry_value_append(
+        modules, make_module("/opt/game/MyGame", 0x10000, 0x1000));
+    sentry_value_append(modules,
+        make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x12000, 0x1000));
+
+    sentry_value_t graph = flamegraph_value(fg, 1, modules, NULL, 0);
+    check_valid(graph);
+    sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 4);
+    for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
+        sentry_value_t frame = sentry_value_get_by_index(frames, i);
+        const char *addr = sentry_value_as_string(
+            sentry_value_get_by_key(frame, "instruction_addr"));
+        sentry_value_t package = sentry_value_get_by_key(frame, "package");
+        TEST_MSG("frame %s", addr);
+        if (strcmp(addr, "0x10000") == 0 || strcmp(addr, "0x10fff") == 0) {
+            TEST_CHECK_STRING_EQUAL(
+                sentry_value_as_string(package), "/opt/game/MyGame");
+        } else if (strcmp(addr, "0x12000") == 0) {
+            TEST_CHECK_STRING_EQUAL(sentry_value_as_string(package),
+                "/lib/x86_64-linux-gnu/libc.so.6");
+        } else {
+            // One past MyGame's last byte, before libc: no module.
+            TEST_CHECK_STRING_EQUAL(addr, "0x11000");
+            TEST_CHECK(sentry_value_is_null(package));
+        }
+    }
+    sentry_value_decref(graph);
+    sentry_value_decref(modules);
+    sentry__app_hang_flamegraph_free(fg);
+}
+
 SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
 {
     sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);

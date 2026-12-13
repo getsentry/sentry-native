@@ -1131,6 +1131,12 @@ void
 sentry_options_set_app_hang_sampling_threshold(
     sentry_options_t *opts, uint64_t threshold_ms)
 {
+    if (threshold_ms < SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS) {
+        SENTRY_WARNF("app-hang: sampling threshold of %" PRIu64
+                     "ms is below the minimum of %dms, clamping",
+            threshold_ms, SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS);
+        threshold_ms = SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS;
+    }
     opts->app_hang_sampling_threshold = threshold_ms;
 }
 

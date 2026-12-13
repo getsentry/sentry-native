@@ -281,13 +281,12 @@ add_ms(uint64_t a, uint64_t b)
 }
 
 // Samples the hung thread every interval into `g_flamegraph`, until the hang
-// reaches `app_hang_timeout` with at least one sample, the hang ends (`*end_hb`
-// is then the heartbeat that ended it), detection is paused, or the watchdog
-// stops, or the thread exits. A thread that cannot be sampled (e.g. in
-// uninterruptible sleep) is sampled past the timeout until one sample works, as
-// a failed snapshot is retried.
+// reaches `app_hang_timeout` with at least one sample, the hang ends,
+// detection is paused, the watchdog stops, or the thread exits. A thread that
+// cannot be sampled (e.g. in uninterruptible sleep) is sampled past the timeout
+// until one sample works, as a failed snapshot is retried.
 static sampling_end_t
-sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
+sample_hang(uint64_t hb, uint64_t tid)
 {
     SENTRY_DEBUG("app-hang: sampling the hung thread");
     sentry__app_hang_flamegraph_clear(g_flamegraph);
@@ -322,6 +321,12 @@ sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
             // now, rather than sampling back to back to catch up.
             next = add_ms(sampled_at, g_interval_ms);
         }
+        if (sentry__app_hang_flamegraph_sample_count(g_flamegraph) == 0) {
+            // Retry a failed first sample at least as often as a failed
+            // snapshot is retried, whatever the interval.
+            const uint64_t retry = add_ms(sampled_at, SENTRY_APP_HANG_POLL_MS);
+            next = next < retry ? next : retry;
+        }
         for (;;) {
             if (!sentry__app_hang_is_active()) {
                 return SAMPLING_STOPPED;
@@ -329,7 +334,6 @@ sample_hang(uint64_t hb, uint64_t tid, uint64_t *end_hb)
             const sentry_app_hang_latch_t latch
                 = sentry__app_hang_current_latch();
             if (latch.target_tid != tid || latch.last_heartbeat_ms != hb) {
-                *end_hb = latch.last_heartbeat_ms;
                 return SAMPLING_HANG_ENDED;
             }
             if (sentry__app_hang_is_paused()) {
@@ -407,20 +411,12 @@ static void
 sample_and_report(sentry_app_hang_latch_t latch)
 {
     const uint64_t hb = latch.last_heartbeat_ms;
-    uint64_t end_hb = hb;
-    switch (sample_hang(hb, latch.target_tid, &end_hb)) {
-    case SAMPLING_HANG_ENDED: {
-        // Ended before the timeout, unless the watchdog woke up late.
-        const uint64_t hang_time_ms = end_hb > hb ? end_hb - hb : 0;
-        if (hang_time_ms >= g_timeout_ms) {
-            send_sampled_hang(latch.target_tid, hang_time_ms);
-        } else {
-            SENTRY_DEBUGF("app-hang: dropping a %llu ms hang, shorter than "
-                          "the timeout",
-                (unsigned long long)hang_time_ms);
-        }
+    switch (sample_hang(hb, latch.target_tid)) {
+    case SAMPLING_HANG_ENDED:
+        // Before the timeout was seen: dropped, as the snapshot would be.
+        SENTRY_DEBUG("app-hang: the hang ended before the timeout, dropping "
+                     "samples");
         break;
-    }
     case SAMPLING_TIMEOUT_REACHED:
         send_sampled_hang(latch.target_tid,
             sentry__monotonic_time() - latch.last_heartbeat_ms);
@@ -443,9 +439,7 @@ start_sampling(const sentry_options_t *options)
     if (options->app_hang_mode != SENTRY_APP_HANG_MODE_FLAMEGRAPH) {
         return;
     }
-    g_threshold_ms = options->app_hang_sampling_threshold
-        ? options->app_hang_sampling_threshold
-        : 1;
+    g_threshold_ms = options->app_hang_sampling_threshold;
     if (g_threshold_ms > g_timeout_ms) {
         // Sampling would start after the hang is due to be reported.
         SENTRY_WARNF("app-hang: sampling threshold of %llu ms is above "

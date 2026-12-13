@@ -3512,6 +3512,9 @@ SENTRY_EXPERIMENTAL_API sentry_app_hang_mode_t sentry_options_get_app_hang_mode(
  * before `app_hang_timeout` are dropped with their samples. A threshold above
  * `app_hang_timeout` is lowered to it, with a warning.
  *
+ * Values below 100 ms are raised to it (with a warning): a lower threshold
+ * would sample the thread between ordinary frames.
+ *
  * Together with `app_hang_timeout` and the interval, this bounds the memory
  * reserved for the flamegraph when the SDK starts.
  */
