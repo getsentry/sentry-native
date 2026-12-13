@@ -450,7 +450,8 @@ SENTRY_TEST(app_hang_flamegraph_options)
     sentry_options_set_app_hang_mode(options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
     sentry_options_set_app_hang_sampling_threshold(options, 0);
     TEST_CHECK_INT_EQUAL(
-        sentry_options_get_app_hang_sampling_threshold(options), 0);
+        sentry_options_get_app_hang_sampling_threshold(options),
+        SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS);
     sentry_options_set_app_hang_sampling_interval(options, 1);
     TEST_CHECK_INT_EQUAL(sentry_options_get_app_hang_sampling_interval(options),
         SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS);
@@ -666,6 +667,27 @@ SENTRY_TEST(app_hang_flamegraph_waits_for_a_sample)
     TEST_CHECK(result.has_flamegraph);
     TEST_CHECK(result.flamegraph_samples >= 1);
     TEST_CHECK(result.hang_ms >= 100);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
+SENTRY_TEST(app_hang_flamegraph_retries_first_sample_with_long_interval)
+{
+#if !SENTRY_APP_HANG_CAN_SAMPLE
+    SKIP_TEST();
+#endif
+    // The first sample fails. With an interval of "never", the next try must
+    // still come soon, as a failed snapshot is retried.
+    sentry__atomic_store(&g_failing_stackwalks, 1);
+    flamegraph_result_t result;
+    init_flamegraphs(&result, 100, 10, UINT64_MAX, failing_then_fake_stackwalk);
+
+    sentry_app_hang_heartbeat();
+    wait_for_event(&result, 5000, false);
+
+    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 1);
+    TEST_CHECK(result.flamegraph_samples >= 1);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);

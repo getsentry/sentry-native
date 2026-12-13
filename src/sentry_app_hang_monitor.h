@@ -50,6 +50,15 @@ struct sentry_options_s;
 // interval delays the next one instead of being caught up. The tree's size is
 // capped by `SENTRY_APP_HANG_FLAMEGRAPH_MAX_NODES`.
 #define SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS 10
+
+// Below an app's frame time, every gap between two heartbeats would be sampled
+// as a possible hang, signaling the thread on every frame. Unit tests use short
+// hangs.
+#if defined(SENTRY_UNITTEST)
+#    define SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS 10
+#else
+#    define SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS 100
+#endif
 #define SENTRY_APP_HANG_SAMPLE_TIMEOUT_MS 25
 
 int sentry__app_hang_monitor_start(const struct sentry_options_s *options);
