@@ -46,9 +46,12 @@ interrupts_hang = sys.platform == "linux"
 # `nanosleep` is sampled with libc frames only.
 is_musl = sys.platform == "linux" and platform.libc_ver()[0] != "glibc"
 
-# The fixture samples from 100 ms until the 1 s timeout, every 20 ms: about 45
-# samples. CI took 34 to 45 on Linux (valgrind and sanitizers included) and
-# Windows, and 7 to 13 on macOS, so 5 leaves room for a slower runner.
+# The fixture samples every 20 ms until the 1 s timeout. Sampling starts about
+# 300 ms after the last heartbeat, when the watchdog's first poll after
+# `sentry_init` ends, so a run takes about 35 samples. CI took 34 to 45 on
+# Linux (valgrind and sanitizers included) and Windows, but 7 to 13 on macOS:
+# at background priority (`taskpolicy -b` reproduces it), each wait wakes about
+# 60 ms late. 5 leaves room for a slower runner.
 min_samples = 5
 
 EXE = "sentry_test_integration"
