@@ -555,6 +555,16 @@ init_with_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
     init_flamegraphs(result, timeout_ms, 10, 10, stackwalk);
 }
 
+// Under valgrind or sanitizers the first sample can come late: wait for it,
+// not for a fixed time.
+static void
+wait_for_first_sample(void)
+{
+    for (int i = 0; i < 200 && !sentry__atomic_fetch(&g_fake_stackwalks); i++) {
+        sleep_ms(5);
+    }
+}
+
 static void
 wait_for_event(flamegraph_result_t *result, int max_ms, bool heartbeat)
 {
@@ -602,12 +612,9 @@ SENTRY_TEST(app_hang_flamegraph_drops_short_hang)
     flamegraph_result_t result;
     init_with_flamegraphs(&result, 2000, fake_stackwalk);
 
-    // Sampled, but shorter than the timeout. Under valgrind or sanitizers the
-    // first sample can come late: wait for it, not for a fixed time.
+    // Sampled, but shorter than the timeout.
     sentry_app_hang_heartbeat();
-    for (int i = 0; i < 200 && !sentry__atomic_fetch(&g_fake_stackwalks); i++) {
-        sleep_ms(5);
-    }
+    wait_for_first_sample();
     wait_for_event(&result, 300, true);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
     TEST_CHECK(sentry__atomic_fetch(&g_fake_stackwalks) > 0);
@@ -622,13 +629,13 @@ SENTRY_TEST(app_hang_flamegraph_pause_drops_samples)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    // Without the pause, this hang would be reported at the 100 ms timeout.
-    init_with_flamegraphs(&result, 100, fake_stackwalk);
+    // Without the pause, this hang would be reported at the 500 ms timeout.
+    init_with_flamegraphs(&result, 500, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
-    sleep_ms(30);
+    wait_for_first_sample();
     sentry_app_hang_pause();
-    sleep_ms(400);
+    sleep_ms(800);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
 
     sentry_close();
