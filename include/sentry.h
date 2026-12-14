@@ -3473,6 +3473,10 @@ typedef enum {
      * `app_hang_timeout`, and attaches the merged samples to the event as
      * `flamegraph.json` (attachment type `event.flamegraph`). Sentry picks the
      * event's stack trace from it and shows it as a flamegraph.
+     *
+     * Frames in the main executable are marked as in-app, as in the Cocoa SDK.
+     * Sentry's stack trace rules, built-in and the project's own, then decide
+     * in-app for the flamegraph as for the event's stack trace.
      */
     SENTRY_APP_HANG_MODE_FLAMEGRAPH = 1,
 } sentry_app_hang_mode_t;
@@ -3529,23 +3533,6 @@ SENTRY_EXPERIMENTAL_API void sentry_options_set_app_hang_sampling_interval(
     sentry_options_t *opts, uint64_t interval_ms);
 SENTRY_EXPERIMENTAL_API uint64_t sentry_options_get_app_hang_sampling_interval(
     const sentry_options_t *opts);
-
-/**
- * Adds a prefix of module (binary) file names that belong to the app, such as
- * a game library. Frames in matching modules are marked as in-app, which
- * Sentry uses to pick and color the relevant frames. Matching ignores case and
- * uses only the file name, not the directory.
- *
- * The main executable is always in-app, as in the Cocoa SDK; prefixes added
- * here mark more modules.
- *
- * Currently applies to app-hang flamegraphs. Stack trace rules configured in
- * Sentry still take precedence for the event's stack trace.
- */
-SENTRY_EXPERIMENTAL_API void sentry_options_add_in_app_include(
-    sentry_options_t *opts, const char *prefix);
-SENTRY_EXPERIMENTAL_API void sentry_options_add_in_app_include_n(
-    sentry_options_t *opts, const char *prefix, size_t prefix_len);
 
 /**
  * Records a heartbeat from the calling thread.
