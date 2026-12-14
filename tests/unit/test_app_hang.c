@@ -600,11 +600,14 @@ SENTRY_TEST(app_hang_flamegraph_drops_short_hang)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 500, fake_stackwalk);
+    init_with_flamegraphs(&result, 2000, fake_stackwalk);
 
-    // Sampled, but shorter than the timeout.
+    // Sampled, but shorter than the timeout. Under valgrind or sanitizers the
+    // first sample can come late: wait for it, not for a fixed time.
     sentry_app_hang_heartbeat();
-    sleep_ms(100);
+    for (int i = 0; i < 200 && !sentry__atomic_fetch(&g_fake_stackwalks); i++) {
+        sleep_ms(5);
+    }
     wait_for_event(&result, 300, true);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
     TEST_CHECK(sentry__atomic_fetch(&g_fake_stackwalks) > 0);
