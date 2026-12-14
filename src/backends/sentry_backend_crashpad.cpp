@@ -141,6 +141,7 @@ static_assert(std::atomic<bool>::is_always_lock_free,
 typedef struct {
     crashpad::CrashReportDatabase *db;
     crashpad::CrashpadClient *client;
+    const sentry_options_t *options;
     sentry_path_t *run_path;
     base::FilePath event_path;
     base::FilePath breadcrumb1_path;
@@ -472,14 +473,12 @@ preload_scope_breadcrumbs(crashpad_state_t *data)
 // happens. With platforms that have a `FirstChanceHandler` we can do that
 // once in the handler. No need to share event- or crashpad-state mutation.
 static void
-crashpad_backend_flush_scope(
-    sentry_backend_t *backend, const sentry_options_t *options)
+crashpad_backend_flush_scope(void *state)
 {
 #if defined(SENTRY_PLATFORM_LINUX)
-    (void)backend;
-    (void)options;
+    (void)state;
 #else
-    auto *data = static_cast<crashpad_state_t *>(backend->data);
+    auto *data = static_cast<crashpad_state_t *>(state);
     bool expected = false;
 
     //
@@ -490,7 +489,7 @@ crashpad_backend_flush_scope(
         return;
     }
 
-    flush_scope_attachments(data, options);
+    flush_scope_attachments(data, data->options);
     data->scope_flush.store(false, std::memory_order_release);
 #endif
 }
@@ -1018,6 +1017,7 @@ crashpad_backend_startup(
         absolute_handler_path->path);
     sentry_path_t *current_run_folder = options->run->run_path;
     auto *data = static_cast<crashpad_state_t *>(backend->data);
+    data->options = options;
     sentry__path_free(data->run_path);
     data->run_path = sentry__path_clone(current_run_folder);
     data->max_breadcrumbs = options->max_breadcrumbs;
@@ -1219,6 +1219,7 @@ crashpad_backend_startup(
     if (observer) {
         observer->data = data;
         observer->clear = clear_scope;
+        observer->flush = crashpad_backend_flush_scope;
         observer->add_breadcrumb = crashpad_backend_add_breadcrumb;
 #if defined(SENTRY_PLATFORM_WINDOWS) || defined(SENTRY_PLATFORM_LINUX)         \
     || defined(SENTRY_PLATFORM_MACOS)
@@ -1471,7 +1472,6 @@ sentry__backend_new(void)
     backend->shutdown_func = crashpad_backend_shutdown;
     backend->except_func = crashpad_backend_except;
     backend->free_func = crashpad_backend_free;
-    backend->flush_scope_func = crashpad_backend_flush_scope;
     backend->user_consent_changed_func = crashpad_backend_user_consent_changed;
     backend->get_last_crash_func = crashpad_backend_last_crash;
     backend->process_old_run_func = crashpad_backend_process_old_run;

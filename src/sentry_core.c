@@ -106,16 +106,6 @@ warn_offline_mode_without_retry(const sentry_options_t *options)
 }
 
 static void
-flush_scope(sentry_scope_t *scope)
-{
-    sentry_options_t *options = sentry__options_incref(scope->state);
-    if (options && options->backend && options->backend->flush_scope_func) {
-        options->backend->flush_scope_func(options->backend, options);
-    }
-    sentry_options_free(options);
-}
-
-static void
 update_session_user(void *data, sentry_value_t user)
 {
     sentry_scope_t *scope = data;
@@ -166,7 +156,6 @@ unregister_scope_observer(sentry_scope_t *scope)
     }
     sentry__mutex_lock(&scope->observers_lock);
     sentry_options_t *options = scope->state;
-    sentry__scope_set_flush_func(scope, NULL);
     sentry__scope_remove_observer(scope, g_scope_observer);
     g_scope_observer = NULL;
     sentry__scope_set_state(scope, NULL);
@@ -374,7 +363,6 @@ sentry_init(sentry_options_t *options)
     // *after* setting the global options, register integrations and trigger a
     // scope and consent flush, since at least crashpad needs that.
     SENTRY_WITH_SCOPE_MUT (scope) {
-        sentry__scope_set_flush_func(scope, flush_scope);
         register_integrations(scope, options);
         sentry__scope_flush(scope);
     }
