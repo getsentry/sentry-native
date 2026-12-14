@@ -4,6 +4,7 @@
 #include "sentry_app_hang_flamegraph.h"
 #include "sentry_app_hang_latch.h"
 #include "sentry_core.h"
+#include "sentry_ftrace.h"
 #include "sentry_logger.h"
 #include "sentry_options.h"
 #include "sentry_string.h"
@@ -99,10 +100,14 @@ watchdog_wait(uint64_t ms)
 static size_t
 stackwalk_thread(uint64_t tid, void **ips, size_t max, uint64_t timeout_ms)
 {
+    SENTRY_FTRACE_BEGIN("stackwalk_thread");
     // A test installs an override.
-    return g_stackwalk_override != NULL
+    const size_t n = g_stackwalk_override != NULL
         ? g_stackwalk_override(tid, ips, max)
         : sentry__thread_stackwalk(tid, ips, max, timeout_ms);
+    SENTRY_FTRACE_COUNTER(n, "stackwalk_thread frames");
+    SENTRY_FTRACE_END();
+    return n;
 }
 
 #    if SENTRY_HAS_THREAD_LIST
@@ -128,8 +133,10 @@ add_all_threads(sentry_value_t event, uint64_t hung_tid)
         SENTRY_DEBUG("app-hang: failed to allocate the thread list");
         return;
     }
+    SENTRY_FTRACE_BEGIN("sentry__thread_list");
     const size_t count
         = sentry__thread_list(threads, SENTRY_APP_HANG_MAX_THREADS);
+    SENTRY_FTRACE_END();
     if (count == 0) {
         SENTRY_DEBUG("app-hang: failed to list threads");
         sentry_free(threads);
@@ -183,20 +190,29 @@ add_all_threads(sentry_value_t event, uint64_t hung_tid)
 static bool
 app_hang_capture(uint64_t hang_time_ms, uint64_t tid)
 {
+    SENTRY_FTRACE_BEGIN("app_hang_capture");
     void *ips[SENTRY_APP_HANG_MAX_FRAMES];
     size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
         SENTRY_APP_HANG_HUNG_THREAD_TIMEOUT_MS);
     if (n == 0) {
         SENTRY_DEBUG("app-hang: no frames sampled, skipping event");
+        SENTRY_FTRACE_END();
         return false;
     }
+    SENTRY_FTRACE_BEGIN("sentry__app_hang_make_event");
     sentry_value_t event = sentry__app_hang_make_event(ips, n, hang_time_ms);
+    SENTRY_FTRACE_END();
 #    if SENTRY_HAS_THREAD_LIST
     if (g_attach_all_threads) {
+        SENTRY_FTRACE_BEGIN("add_all_threads");
         add_all_threads(event, tid);
+        SENTRY_FTRACE_END();
     }
 #    endif
+    SENTRY_FTRACE_BEGIN("sentry__capture_event");
     sentry__capture_event(event, NULL, NULL);
+    SENTRY_FTRACE_END();
+    SENTRY_FTRACE_END();
     return true;
 }
 
@@ -297,7 +313,9 @@ sample_hang(uint64_t hb, uint64_t tid)
                 memcpy(g_first_ips, ips, n * sizeof(void *));
                 g_first_count = n;
             }
+            SENTRY_FTRACE_BEGIN("sentry__app_hang_flamegraph_add_sample");
             sentry__app_hang_flamegraph_add_sample(g_flamegraph, ips, n);
+            SENTRY_FTRACE_END();
         }
         next = add_ms(next, g_interval_ms);
         const uint64_t sampled_at = sentry__monotonic_time();
@@ -335,7 +353,9 @@ sample_hang(uint64_t hb, uint64_t tid)
             }
             // Wake at the timeout if it comes before the next sample.
             const uint64_t wake = sampled && deadline < next ? deadline : next;
+            SENTRY_FTRACE_BEGIN("watchdog_wait");
             watchdog_wait(wake > now ? wake - now : 1);
+            SENTRY_FTRACE_END();
         }
     }
 }
@@ -343,15 +363,21 @@ sample_hang(uint64_t hb, uint64_t tid)
 static void
 send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
 {
+    SENTRY_FTRACE_BEGIN("send_sampled_hang");
     if (sentry__app_hang_flamegraph_sample_count(g_flamegraph) == 0) {
         SENTRY_DEBUG("app-hang: no frames sampled, skipping event");
+        SENTRY_FTRACE_END();
         return;
     }
+    SENTRY_FTRACE_BEGIN("sentry_get_modules_list");
     sentry_value_t modules = sentry_get_modules_list();
+    SENTRY_FTRACE_END();
     size_t len = 0;
+    SENTRY_FTRACE_BEGIN("sentry__app_hang_flamegraph_to_json");
     char *json = sentry__app_hang_flamegraph_to_json(g_flamegraph, tid, modules,
         (const char *const *)&g_executable_name, g_executable_name ? 1 : 0,
         &len);
+    SENTRY_FTRACE_END();
     sentry_value_decref(modules);
     SENTRY_DEBUGF("app-hang: %zu samples, %zu nodes, %zu frames%s",
         sentry__app_hang_flamegraph_sample_count(g_flamegraph),
@@ -363,8 +389,10 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     sentry_hint_t *hint = NULL;
     bool attached = false;
     if (json) {
+        SENTRY_FTRACE_BEGIN("sentry_attachment_from_bytes");
         sentry_value_t attachment
             = sentry_attachment_from_bytes(json, len, "flamegraph.json");
+        SENTRY_FTRACE_END();
         sentry_free(json);
         if (!sentry_value_is_null(attachment)) {
             sentry_attachment_set_type(
@@ -380,15 +408,22 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     // Sentry picks the event's stack trace from the flamegraph, so the event
     // goes without frames only when the flamegraph is attached. Otherwise the
     // first sample is the stack trace, as without sampling.
+    SENTRY_FTRACE_BEGIN("sentry__app_hang_make_event");
     sentry_value_t event = attached
         ? sentry__app_hang_make_event(NULL, 0, hang_time_ms)
         : sentry__app_hang_make_event(g_first_ips, g_first_count, hang_time_ms);
+    SENTRY_FTRACE_END();
 #        if SENTRY_HAS_THREAD_LIST
     if (g_attach_all_threads) {
+        SENTRY_FTRACE_BEGIN("add_all_threads");
         add_all_threads(event, tid);
+        SENTRY_FTRACE_END();
     }
 #        endif
+    SENTRY_FTRACE_BEGIN("sentry__capture_event");
     sentry__capture_event(event, NULL, hint);
+    SENTRY_FTRACE_END();
+    SENTRY_FTRACE_END();
 }
 
 // Samples one hang and reports it, as the snapshot would be: once it reaches
@@ -397,7 +432,10 @@ static void
 sample_and_report(sentry_app_hang_latch_t latch)
 {
     const uint64_t hb = latch.last_heartbeat_ms;
-    switch (sample_hang(hb, latch.target_tid)) {
+    SENTRY_FTRACE_BEGIN("sample_hang");
+    const sampling_end_t end = sample_hang(hb, latch.target_tid);
+    SENTRY_FTRACE_END();
+    switch (end) {
     case SAMPLING_HANG_ENDED:
         // Before the timeout was seen: dropped, as the snapshot would be.
         SENTRY_DEBUG("app-hang: the hang ended before the timeout, dropping "
@@ -513,6 +551,8 @@ block_async_signals(void)
 SENTRY_THREAD_FN
 worker(void *arg)
 {
+    sentry__thread_setname(sentry__current_thread(), "watchdog");
+
     (void)arg;
 #    if SENTRY_APP_HANG_CAN_SAMPLE && defined(SENTRY_PLATFORM_MACOS)
     block_async_signals();

@@ -5,6 +5,7 @@
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
 
 #    include "sentry_app_hang_latch.h" // SENTRY_APP_HANG_MAX_FRAMES
+#    include "sentry_ftrace.h"
 #    include "sentry_logger.h"
 #    include "sentry_sync.h"
 
@@ -89,6 +90,7 @@ handler(int sig, siginfo_t *info, void *ucontext)
         errno = saved_errno;
         return; // stray/late delivery; ignore
     }
+    SENTRY_FTRACE_BEGIN("sentry__thread_stackwalk signal handler");
     size_t n = 0;
 #    if defined(SENTRY_WITH_UNWINDER_LIBUNWIND)
     // This duplicates the unwind loop in sentry__unwind_stack_libunwind rather
@@ -100,9 +102,12 @@ handler(int sig, siginfo_t *info, void *ucontext)
     // below sidesteps this by parking the handler and unwinding on the watchdog
     // thread, which is why it can reuse sentry_unwind_stack_from_ucontext.
     unw_cursor_t cursor;
-    if (unw_init_local2(
-            &cursor, (unw_context_t *)ucontext, UNW_INIT_SIGNAL_FRAME)
-        == 0) {
+    SENTRY_FTRACE_BEGIN("unw_init_local2");
+    const int init = unw_init_local2(
+        &cursor, (unw_context_t *)ucontext, UNW_INIT_SIGNAL_FRAME);
+    SENTRY_FTRACE_END();
+    if (init == 0) {
+        SENTRY_FTRACE_BEGIN("unw_get_reg + unw_step loop");
         while (n < slot->want) {
             unw_word_t ip = 0;
             if (unw_get_reg(&cursor, UNW_REG_IP, &ip) < 0 || ip == 0) {
@@ -113,6 +118,7 @@ handler(int sig, siginfo_t *info, void *ucontext)
                 break;
             }
         }
+        SENTRY_FTRACE_END();
     }
     slot->count = n;
 #    elif defined(SENTRY_WITH_UNWINDER_LIBUNWINDSTACK)
@@ -132,6 +138,7 @@ handler(int sig, siginfo_t *info, void *ucontext)
     (void)ucontext;
     slot->count = n;
 #    endif
+    SENTRY_FTRACE_END();
     sem_post(&slot->done);
     __atomic_fetch_sub(&slot->running, 1, __ATOMIC_RELEASE);
     errno = saved_errno;
@@ -186,6 +193,7 @@ ensure_installed(void)
 #    if defined(SENTRY_WITH_UNWINDER_LIBUNWIND)
     // Prime the unwinder cache so the in-handler unwind never triggers
     // dl_iterate_phdr for the first time inside the signal handler.
+    SENTRY_FTRACE_BEGIN("prime unwinder cache");
     unw_context_t uc;
     unw_cursor_t cur;
 #        ifdef __GNUC__
@@ -200,6 +208,7 @@ ensure_installed(void)
     if (got_context == 0 && unw_init_local(&cur, &uc) == 0) {
         for (int i = 0; i < 5 && unw_step(&cur) > 0; i++) { }
     }
+    SENTRY_FTRACE_END();
 #    endif
     g_installed = true;
     return true;
@@ -361,14 +370,17 @@ sentry__thread_stackwalk(
     // sample.
     __atomic_store_n(&slot->waiting_tid, (pid_t)target_tid, __ATOMIC_RELEASE);
 
+    SENTRY_FTRACE_BEGIN("tgkill");
     if (syscall(SYS_tgkill, getpid(), (pid_t)target_tid, SENTRY_APP_HANG_SIGNAL)
         != 0) {
         const int error = errno;
+        SENTRY_FTRACE_END();
         __atomic_store_n(&slot->waiting_tid, 0, __ATOMIC_RELEASE);
         SENTRY_DEBUGF("app-hang: tgkill(%d) failed: %s", (int)target_tid,
             strerror(error));
         return 0;
     }
+    SENTRY_FTRACE_END();
 
     const struct timespec deadline = deadline_after(timeout_ms);
 #    if defined(SENTRY_WITH_UNWINDER_LIBUNWINDSTACK)
@@ -387,7 +399,10 @@ sentry__thread_stackwalk(
     wait_for(&slot->done, &deadline);
     return n;
 #    else
-    if (!wait_for(&slot->done, &deadline)) {
+    SENTRY_FTRACE_BEGIN("wait_for done");
+    const bool done = wait_for(&slot->done, &deadline);
+    SENTRY_FTRACE_END();
+    if (!done) {
         // Abandon the slot: a late handler writes only into it.
         __atomic_store_n(&slot->waiting_tid, 0, __ATOMIC_RELEASE);
         return 0;

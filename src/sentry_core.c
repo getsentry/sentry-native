@@ -15,6 +15,7 @@
 #include "sentry_crash_reserve.h"
 #include "sentry_database.h"
 #include "sentry_envelope.h"
+#include "sentry_ftrace.h"
 #include "sentry_hint.h"
 #include "sentry_options.h"
 #include "sentry_path.h"
@@ -231,6 +232,7 @@ sentry__exit_crash_handler(void)
 int
 sentry_init(sentry_options_t *options)
 {
+    SENTRY_FTRACE_BEGIN("sentry_init");
     // pre-init here, so we can consistently use bailing out to :fail
     sentry_transport_t *transport = NULL;
     bool initial_scope_prepared = false;
@@ -407,6 +409,7 @@ sentry_init(sentry_options_t *options)
     }
 
     sentry__mutex_unlock(&g_options_lock);
+    SENTRY_FTRACE_END();
     return 0;
 
 fail:
@@ -425,6 +428,7 @@ fail:
         sentry__scope_cleanup();
     }
     sentry__mutex_unlock(&g_options_lock);
+    SENTRY_FTRACE_END();
     return 1;
 }
 
@@ -821,11 +825,19 @@ sentry__capture_event(
             if (options->attach_stacktrace) {
                 attach_current_stacktrace(event);
             }
+            SENTRY_FTRACE_BEGIN("sentry__prepare_event");
             event = sentry__prepare_event(options, event, local_scope);
+            SENTRY_FTRACE_END();
+            SENTRY_FTRACE_BEGIN("prepare_attachments");
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
+            SENTRY_FTRACE_END();
+            SENTRY_FTRACE_BEGIN("sentry__invoke_before_send");
             event = sentry__invoke_before_send(options, event, hint);
+            SENTRY_FTRACE_END();
+            SENTRY_FTRACE_BEGIN("sentry__enclose_event");
             envelope = sentry__enclose_event(options, event, &event_id,
                 hint ? hint->attachments : attachments);
+            SENTRY_FTRACE_END();
             sentry_value_decref(attachments);
         }
         if (envelope) {
@@ -866,8 +878,10 @@ sentry__capture_event(
                     sentry__scope_capture_envelope(
                         local_scope, options->transport, envelope, options);
                 } else {
+                    SENTRY_FTRACE_BEGIN("sentry__capture_envelope");
                     sentry__capture_envelope(
                         options->transport, envelope, options);
+                    SENTRY_FTRACE_END();
                 }
                 was_sent = true;
             }

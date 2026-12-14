@@ -1,6 +1,7 @@
 #include "sentry_app_hang_flamegraph.h"
 
 #include "sentry_alloc.h"
+#include "sentry_ftrace.h"
 #include "sentry_json.h"
 #include "sentry_logger.h"
 #include "sentry_string.h"
@@ -427,8 +428,10 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
         return NULL;
     }
     size_t module_count = 0;
+    SENTRY_FTRACE_BEGIN("collect_modules");
     module_range_t *ranges = collect_modules(
         modules, in_app_includes, in_app_include_count, &module_count);
+    SENTRY_FTRACE_END();
 
     sentry_jsonwriter_t *jw = sentry__jsonwriter_new_sb(NULL);
     if (!jw) {
@@ -441,6 +444,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
     sentry__jsonwriter_write_key(jw, "platform");
     sentry__jsonwriter_write_str(jw, "native");
 
+    SENTRY_FTRACE_BEGIN("write frames");
     sentry__jsonwriter_write_key(jw, "frames");
     sentry__jsonwriter_write_list_start(jw);
     for (uint32_t i = 0; i < fg->frame_count; i++) {
@@ -465,7 +469,9 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
         sentry__jsonwriter_write_object_end(jw);
     }
     sentry__jsonwriter_write_list_end(jw);
+    SENTRY_FTRACE_END();
 
+    SENTRY_FTRACE_BEGIN("write nodes");
     sentry__jsonwriter_write_key(jw, "nodes");
     sentry__jsonwriter_write_list_start(jw);
     for (uint32_t i = 0; i < fg->node_count; i++) {
@@ -482,6 +488,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
         sentry__jsonwriter_write_object_end(jw);
     }
     sentry__jsonwriter_write_list_end(jw);
+    SENTRY_FTRACE_END();
 
     // Sentry expects the thread id as a string.
     char tid[32];
@@ -498,6 +505,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
     sentry__jsonwriter_write_object_end(jw);
     sentry__jsonwriter_write_list_end(jw);
 
+    SENTRY_FTRACE_BEGIN("write debug_meta");
     sentry__jsonwriter_write_key(jw, "debug_meta");
     sentry__jsonwriter_write_object_start(jw);
     sentry__jsonwriter_write_key(jw, "images");
@@ -509,6 +517,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
     }
     sentry__jsonwriter_write_list_end(jw);
     sentry__jsonwriter_write_object_end(jw);
+    SENTRY_FTRACE_END();
 
     sentry__jsonwriter_write_object_end(jw);
     sentry_free(ranges);

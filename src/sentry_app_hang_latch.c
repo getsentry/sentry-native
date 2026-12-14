@@ -5,6 +5,7 @@
 #include "sentry_app_hang_latch.h"
 #include "sentry_sync.h"
 #include "sentry_utils.h"
+#include "sentry_ftrace.h"
 
 #include <stdint.h>
 
@@ -91,7 +92,9 @@ sentry__app_hang_latch_reset(void)
 void
 sentry_app_hang_heartbeat(void)
 {
+    SENTRY_FTRACE_BEGIN("sentry_app_hang_heartbeat");
     if (!sentry__atomic_fetch(&g_app_hang_active)) {
+        SENTRY_FTRACE_END();
         return;
     }
     uint64_t tid = sentry__current_tid();
@@ -110,13 +113,17 @@ sentry_app_hang_heartbeat(void)
         // observe an unpaused detector paired with a stale heartbeat.
         sentry__atomic_store(&g_app_hang_paused, 0);
     }
+    SENTRY_FTRACE_END();
 }
 
 void
 sentry_app_hang_pause(void)
 {
+    SENTRY_FTRACE_BEGIN("sentry_app_hang_pause");
     if (!sentry__app_hang_is_active()) {
+        SENTRY_FTRACE_END();
         return;
     }
     sentry__app_hang_set_paused(true);
+    SENTRY_FTRACE_END();
 }
