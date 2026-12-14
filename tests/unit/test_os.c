@@ -491,11 +491,6 @@ SENTRY_TEST(sigaltstack)
 #endif
 }
 
-#if !defined(SENTRY_PLATFORM_ANDROID)                                          \
-    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_MACOS)       \
-        || defined(SENTRY_PLATFORM_WINDOWS))
-#    define HAS_MEMORY_CONTEXT
-
 static void
 check_memory_context(sentry_envelope_t *envelope, void *data)
 {
@@ -534,11 +529,10 @@ check_memory_context(sentry_envelope_t *envelope, void *data)
 
     sentry_envelope_free(envelope);
 }
-#endif
 
 SENTRY_TEST(memory_context)
 {
-#ifndef HAS_MEMORY_CONTEXT
+#if defined(SENTRY_PLATFORM_ANDROID)
     SKIP_TEST();
 #else
     uint64_t called = 0;
