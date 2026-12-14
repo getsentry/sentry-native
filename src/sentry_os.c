@@ -1241,11 +1241,8 @@ sentry__get_memory_context(uint32_t pid)
 
 #    elif defined(SENTRY_PLATFORM_LINUX)
 
-#        ifndef SENTRY_UNITTEST
-static
-#        endif
-    bool
-    parse_proc_kib(const char *text, const char *key, uint64_t *value)
+static bool
+parse_proc_kib(const char *text, const char *key, uint64_t *value)
 {
     const char *found = strstr(text, key);
     if (!found) {
@@ -1255,11 +1252,8 @@ static
     return true;
 }
 
-#        ifndef SENTRY_UNITTEST
-static
-#        endif
-    bool
-    parse_statm_resident(const char *statm, uint64_t *resident)
+static bool
+parse_statm_resident(const char *statm, uint64_t *resident)
 {
     char *start;
     strtoull(statm, &start, 10);

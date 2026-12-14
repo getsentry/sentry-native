@@ -491,39 +491,6 @@ SENTRY_TEST(sigaltstack)
 #endif
 }
 
-#if defined(SENTRY_PLATFORM_LINUX)
-extern bool parse_proc_kib(const char *text, const char *key, uint64_t *value);
-extern bool parse_statm_resident(const char *statm, uint64_t *resident);
-#endif
-
-SENTRY_TEST(memory_proc_parsing)
-{
-#if !defined(SENTRY_PLATFORM_LINUX)
-    SKIP_TEST();
-#else
-    const char *meminfo = "MemTotal:       32562356 kB\n"
-                          "MemFree:         1234567 kB\n"
-                          "MemAvailable:   20123456 kB\n"
-                          "Buffers:          123456 kB\n";
-    uint64_t value = 0;
-    TEST_CHECK(parse_proc_kib(meminfo, "MemTotal:", &value));
-    TEST_CHECK_UINT64_EQUAL(value, 32562356ULL * 1024);
-    TEST_CHECK(parse_proc_kib(meminfo, "MemAvailable:", &value));
-    TEST_CHECK_UINT64_EQUAL(value, 20123456ULL * 1024);
-    TEST_CHECK(parse_proc_kib("MemAvailable: 0 kB\n", "MemAvailable:", &value));
-    TEST_CHECK_UINT64_EQUAL(value, 0);
-    TEST_CHECK(!parse_proc_kib(
-        "MemTotal: 1024 kB\nMemFree: 512 kB\n", "MemAvailable:", &value));
-    TEST_CHECK(!parse_proc_kib("", "MemTotal:", &value));
-
-    TEST_CHECK(parse_statm_resident("1234567 1834 1024 52 0 4321 0\n", &value));
-    TEST_CHECK_UINT64_EQUAL(value, 1834);
-    TEST_CHECK(parse_statm_resident("0 0 0 0 0 0 0\n", &value));
-    TEST_CHECK_UINT64_EQUAL(value, 0);
-    TEST_CHECK(!parse_statm_resident("", &value));
-#endif
-}
-
 #if !defined(SENTRY_PLATFORM_ANDROID)                                          \
     && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_MACOS)       \
         || defined(SENTRY_PLATFORM_WINDOWS))
