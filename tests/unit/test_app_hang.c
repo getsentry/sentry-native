@@ -456,10 +456,6 @@ SENTRY_TEST(app_hang_flamegraph_options)
     TEST_CHECK_INT_EQUAL(sentry_options_get_app_hang_sampling_interval(options),
         SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS);
 
-    sentry_options_add_in_app_include(options, NULL);
-    sentry_options_add_in_app_include(options, "");
-    sentry_options_add_in_app_include(options, "libgame");
-    sentry_options_add_in_app_include_n(options, "libengine.so", 9);
     sentry_options_free(options);
 }
 

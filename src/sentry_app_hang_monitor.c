@@ -206,8 +206,9 @@ static bool g_sampling = false;
 static uint64_t g_threshold_ms = 0;
 static uint64_t g_interval_ms = 0;
 static sentry_app_hang_flamegraph_t *g_flamegraph = NULL;
-static char **g_in_app_includes = NULL;
-static size_t g_in_app_include_count = 0;
+// Frames in the main executable are in-app, as in the Cocoa SDK. Sentry's
+// stack trace rules decide the rest.
+static char *g_executable_name = NULL;
 // The first sample of a hang: the event's stack trace if the flamegraph
 // cannot be written.
 static void *g_first_ips[SENTRY_APP_HANG_MAX_FRAMES];
@@ -246,39 +247,6 @@ main_executable_name(void)
     const char *slash = strrchr(path, '/');
     return sentry__string_clone(slash ? slash + 1 : path);
 #        endif
-}
-
-static void
-free_in_app_includes(void)
-{
-    for (size_t i = 0; i < g_in_app_include_count; i++) {
-        sentry_free(g_in_app_includes[i]);
-    }
-    sentry_free(g_in_app_includes);
-    g_in_app_includes = NULL;
-    g_in_app_include_count = 0;
-}
-
-// The main executable, as in the Cocoa SDK, plus the configured prefixes.
-static void
-load_in_app_includes(sentry_value_t prefixes)
-{
-    const size_t count = sentry_value_get_length(prefixes);
-    g_in_app_includes = sentry_malloc((count + 1) * sizeof(char *));
-    if (!g_in_app_includes) {
-        return;
-    }
-    char *executable = main_executable_name();
-    if (executable) {
-        g_in_app_includes[g_in_app_include_count++] = executable;
-    }
-    for (size_t i = 0; i < count; i++) {
-        char *prefix = sentry__string_clone(
-            sentry_value_as_string(sentry_value_get_by_index(prefixes, i)));
-        if (prefix) {
-            g_in_app_includes[g_in_app_include_count++] = prefix;
-        }
-    }
 }
 
 typedef enum {
@@ -382,7 +350,8 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     sentry_value_t modules = sentry_get_modules_list();
     size_t len = 0;
     char *json = sentry__app_hang_flamegraph_to_json(g_flamegraph, tid, modules,
-        (const char *const *)g_in_app_includes, g_in_app_include_count, &len);
+        (const char *const *)&g_executable_name, g_executable_name ? 1 : 0,
+        &len);
     sentry_value_decref(modules);
     SENTRY_DEBUGF("app-hang: %zu samples, %zu nodes, %zu frames%s",
         sentry__app_hang_flamegraph_sample_count(g_flamegraph),
@@ -482,7 +451,7 @@ start_sampling(const sentry_options_t *options)
                     "hangs without one");
         return;
     }
-    load_in_app_includes(options->in_app_includes);
+    g_executable_name = main_executable_name();
     g_sampling = true;
 }
 
@@ -492,7 +461,8 @@ stop_sampling(void)
     g_sampling = false;
     sentry__app_hang_flamegraph_free(g_flamegraph);
     g_flamegraph = NULL;
-    free_in_app_includes();
+    sentry_free(g_executable_name);
+    g_executable_name = NULL;
 }
 #    endif
 
