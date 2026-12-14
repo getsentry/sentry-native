@@ -99,7 +99,6 @@ struct sentry_options_s {
     int app_hang_mode; // sentry_app_hang_mode_t
     uint64_t app_hang_sampling_threshold;
     uint64_t app_hang_sampling_interval;
-    sentry_value_t in_app_includes; // list of strings, or null
     bool http_retry;
     bool send_client_reports;
     bool enable_large_attachments;
