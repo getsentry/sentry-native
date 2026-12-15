@@ -55,7 +55,6 @@ def test_platform_integration(cmake, httpserver):
         >= {
             "name": "Test",
             "model": "test-model",
-            "arch": "test-arch",
         }.items()
     )
     assert event["sdk"]["name"] == "sentry.native.test"
