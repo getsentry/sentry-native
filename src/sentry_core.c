@@ -810,11 +810,8 @@ sentry__capture_event(
             if (options->attach_stacktrace) {
                 attach_current_stacktrace(event);
             }
-            sentry_value_t memory = sentry__get_memory_context(0);
+            sentry__event_ensure_contexts(event, 0);
             event = sentry__prepare_event(options, event, local_scope);
-            sentry__value_merge_objects(
-                sentry_value_get_by_key(event, "contexts"), memory);
-            sentry_value_decref(memory);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
             event = sentry__invoke_before_send(options, event, hint);
             envelope = sentry__enclose_event(options, event, &event_id,
@@ -2206,11 +2203,8 @@ capture_minidump(sentry_path_t *dump_path)
             event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
         sentry_hint_t hint;
         sentry__hint_init(&hint);
-        sentry_value_t memory = sentry__get_memory_context(0);
+        sentry__event_ensure_contexts(event, 0);
         event = sentry__prepare_event(options, event, NULL);
-        sentry__value_merge_objects(
-            sentry_value_get_by_key(event, "contexts"), memory);
-        sentry_value_decref(memory);
         event = sentry__invoke_before_send(options, event, &hint);
         sentry_envelope_t *envelope = sentry__enclose_event(
             options, event, &event_id, hint.attachments);
