@@ -268,7 +268,8 @@ runs:
       id: android-test
       continue-on-error: ${{ env.ANDROID_BOOTED != 'true' }}
       uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-      with: &android-options
+      # keep in sync with Retry emulator (Android): composite action manifests do not support YAML anchors
+      with:
         api-level: ${{ env.ANDROID_API }}
         ndk: ${{ env.ANDROID_NDK }}
         arch: ${{ env.ANDROID_ARCH }}
@@ -287,7 +288,22 @@ runs:
     - name: Retry emulator (Android)
       if: ${{ steps.android-test.outcome == 'failure' && env.ANDROID_BOOTED != 'true' }}
       uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-      with: *android-options
+      # keep in sync with Test (Android): composite action manifests do not support YAML anchors
+      with:
+        api-level: ${{ env.ANDROID_API }}
+        ndk: ${{ env.ANDROID_NDK }}
+        arch: ${{ env.ANDROID_ARCH }}
+        target: default
+        emulator-boot-timeout: 1200
+        script: |
+          echo "ANDROID_BOOTED=true" >> "$GITHUB_ENV"
+          # Sync emulator clock with host to avoid timestamp assertion failures
+          adb shell cmd alarm set-time $(date +%s000) || adb shell su root date $(date -u +%m%d%H%M%Y.%S)
+          scripts/setup-android-sanitizer.sh "$RUN_ANALYZER"
+          pip install --upgrade --requirement tests/requirements.txt
+          pytest --capture=no -vv tests
+          (cd ndk && ./gradlew :sentry-native-ndk:connectedDebugAndroidTest --stacktrace)
+          (cd ndk && ./gradlew :sentry-native-ndk-outproc:connectedDebugAndroidTest --stacktrace)
 
     - name: Configure WER
       if: ${{ runner.os == 'Windows' }}
