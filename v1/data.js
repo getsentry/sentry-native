@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797351359593,
+  "lastUpdate": 1797351414745,
   "repoUrl": "https://github.com/getsentry/sentry-native",
   "entries": {
     "Linux": [
@@ -121084,6 +121084,306 @@ window.BENCHMARK_DATA = {
             "range": "logarithmic",
             "unit": "ms",
             "extra": "Min 0.015ms\nMax 0.015ms\nMean 0.015ms\nMedian 0.015ms\nCPU 0.015ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jpnurmi@gmail.com",
+            "name": "J-P Nurmi",
+            "username": "jpnurmi"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a9e848e7b425204ff7f1937944a6b1e3fac8af0c",
+          "message": "feat(native): capture stowed exceptions via WER (#2395)\n\n* feat(native): capture stowed exceptions via WER\n\nUnhandled errors in WinUI event handlers and dispatcher callbacks fail\nfast with a stowed exception (`0xC000027B`), whose stack ends in\n`Microsoft.UI.Xaml`. The WER module reads the most recent stowed\nexception, and the event gets it before the fail-fast exception, with\nits HRESULT and the call stack where the error originated:\n\n```json\n{\n  \"type\": \"0x80004005\",\n  \"value\": \"Stowed exception\",\n  \"stacktrace\": {\"frames\": [...]}\n}\n```\n\nSee also:\n- https://learn.microsoft.com/en-us/windows/win32/wer/stowed-exception-information-v2\n\n* feat(native): stowed exceptions in minidumps\n\nMinidumps of stowed exception crashes (`0xC000027B`) include each\n`STOWED_EXCEPTION_INFORMATION_V2` record and its stack trace, which\n`MiniDumpWriteDump` omits because no stack references them.\n\n* test: make the WinUI fixture runnable from Visual Studio\n\nDefault SentryIncludeDir/SentryLib to the repo include dir and build,\ncopy the sentry runtime next to the app, enable NuGet PackageReference\nrestore in the IDE, add Release configurations, an optional compile-\ntime SentryDsn, buttons for the crash and stowed exception scenarios,\nand a minimal solution.",
+          "timestamp": "2026-12-15T17:09:20+01:00",
+          "tree_id": "544a95ad6c5153dcb4819208e6888f743f2af1e2",
+          "url": "https://github.com/getsentry/sentry-native/commit/a9e848e7b425204ff7f1937944a6b1e3fac8af0c"
+        },
+        "date": 1797351372291,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "SDK init (inproc)",
+            "value": 0.9200420000041731,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.884ms\nMax 0.963ms\nMean 0.924ms\nStdDev 0.028ms\nMedian 0.920ms\nCPU 0.878ms"
+          },
+          {
+            "name": "SDK init (breakpad)",
+            "value": 0.7904179999940197,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.755ms\nMax 0.854ms\nMean 0.805ms\nStdDev 0.043ms\nMedian 0.790ms\nCPU 0.805ms"
+          },
+          {
+            "name": "SDK init (crashpad)",
+            "value": 3.7423029999956725,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 3.639ms\nMax 3.871ms\nMean 3.744ms\nStdDev 0.087ms\nMedian 3.742ms\nCPU 1.619ms"
+          },
+          {
+            "name": "SDK init (native)",
+            "value": 2.1362429999953747,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 2.046ms\nMax 2.178ms\nMean 2.118ms\nStdDev 0.056ms\nMedian 2.136ms\nCPU 1.365ms"
+          },
+          {
+            "name": "Backend startup (inproc)",
+            "value": 0.12286099999414546,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.115ms\nMax 0.135ms\nMean 0.124ms\nStdDev 0.007ms\nMedian 0.123ms\nCPU 0.073ms"
+          },
+          {
+            "name": "Backend startup (breakpad)",
+            "value": 0.022440000009282812,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.021ms\nMax 0.024ms\nMean 0.022ms\nStdDev 0.001ms\nMedian 0.022ms\nCPU 0.022ms"
+          },
+          {
+            "name": "Backend startup (crashpad)",
+            "value": 1.7565549999858376,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 1.735ms\nMax 1.787ms\nMean 1.760ms\nStdDev 0.024ms\nMedian 1.757ms\nCPU 0.561ms"
+          },
+          {
+            "name": "Backend startup (native)",
+            "value": 1.2525269999912325,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 1.211ms\nMax 1.284ms\nMean 1.248ms\nStdDev 0.030ms\nMedian 1.253ms\nCPU 0.504ms"
+          },
+          {
+            "name": "Tags (inproc)",
+            "value": 0.0036810590000015964,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Tags (breakpad)",
+            "value": 0.0036940420000064478,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Tags (crashpad)",
+            "value": 0.003525534000004882,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Tags (native)",
+            "value": 0.004994232000001375,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Breadcrumbs (inproc)",
+            "value": 0.0005566279999982271,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.001ms\nMax 0.001ms\nMean 0.001ms\nMedian 0.001ms\nCPU 0.001ms"
+          },
+          {
+            "name": "Breadcrumbs (breakpad)",
+            "value": 0.0005684729999870797,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.001ms\nMax 0.001ms\nMean 0.001ms\nMedian 0.001ms\nCPU 0.001ms"
+          },
+          {
+            "name": "Breadcrumbs (crashpad)",
+            "value": 0.004914764999995214,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.005ms\nMax 0.005ms\nMean 0.005ms\nMedian 0.005ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Breadcrumbs (native)",
+            "value": 0.002689399000018966,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.003ms\nMax 0.003ms\nMean 0.003ms\nMedian 0.003ms\nCPU 0.002ms"
+          },
+          {
+            "name": "Logs (1 thread)",
+            "value": 0.008842750000681576,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.009ms\nMax 0.009ms\nMean 0.009ms\nMedian 0.009ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Logs (8 threads)",
+            "value": 0.011326882812467964,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.011ms\nMax 0.011ms\nMean 0.011ms\nMedian 0.011ms\nCPU 0.010ms"
+          },
+          {
+            "name": "Logs (16 threads)",
+            "value": 0.009915712890606887,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.010ms\nMax 0.010ms\nMean 0.010ms\nMedian 0.010ms\nCPU 0.009ms"
+          },
+          {
+            "name": "Logs (32 threads)",
+            "value": 0.009286928710938724,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.009ms\nMax 0.009ms\nMean 0.009ms\nMedian 0.009ms\nCPU 0.009ms"
+          },
+          {
+            "name": "Metrics (1 thread)",
+            "value": 0.006943781249546532,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.007ms\nMax 0.007ms\nMean 0.007ms\nMedian 0.007ms\nCPU 0.006ms"
+          },
+          {
+            "name": "Metrics (8 threads)",
+            "value": 0.00918642578118245,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.009ms\nMax 0.009ms\nMean 0.009ms\nMedian 0.009ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Metrics (16 threads)",
+            "value": 0.00812194921884224,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.008ms\nMax 0.008ms\nMean 0.008ms\nMedian 0.008ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Metrics (32 threads)",
+            "value": 0.011373168945338907,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.011ms\nMax 0.011ms\nMean 0.011ms\nMedian 0.011ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Library size (inproc)",
+            "value": 652096,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 652096b"
+          },
+          {
+            "name": "Library size (breakpad)",
+            "value": 782024,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 782024b"
+          },
+          {
+            "name": "Library size (crashpad)",
+            "value": 1075752,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 1075752b"
+          },
+          {
+            "name": "Library size (native)",
+            "value": 679352,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 679352b"
+          },
+          {
+            "name": "Stack usage (inproc)",
+            "value": 6760,
+            "unit": "bytes",
+            "extra": "Peak 6760b, Segments 2"
+          },
+          {
+            "name": "Stack usage (breakpad)",
+            "value": 5576,
+            "unit": "bytes",
+            "extra": "Peak 5576b, Segments 1"
+          },
+          {
+            "name": "Stack usage (crashpad)",
+            "value": 2088,
+            "unit": "bytes",
+            "extra": "Peak 2088b, Segments 1"
+          },
+          {
+            "name": "Stack usage (native)",
+            "value": 5864,
+            "unit": "bytes",
+            "extra": "Peak 5864b, Segments 1"
+          },
+          {
+            "name": "Contexts (inproc)",
+            "value": 0.004196123999975043,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Contexts (breakpad)",
+            "value": 0.003991197999994256,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Contexts (crashpad)",
+            "value": 0.004247026000030019,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.004ms"
+          },
+          {
+            "name": "Contexts (native)",
+            "value": 0.006737358000009408,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.007ms\nMax 0.007ms\nMean 0.007ms\nMedian 0.007ms\nCPU 0.007ms"
+          },
+          {
+            "name": "Scope apply (event, 10 frames)",
+            "value": 0.01782673100029797,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.018ms\nMax 0.018ms\nMean 0.018ms\nMedian 0.018ms\nCPU 0.018ms"
+          },
+          {
+            "name": "Scope apply (event, 256 frames)",
+            "value": 0.024868982002033135,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.025ms\nMax 0.025ms\nMean 0.025ms\nMedian 0.025ms\nCPU 0.025ms"
+          },
+          {
+            "name": "Scope apply (transaction, 100 spans)",
+            "value": 0.017759481001462518,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.018ms\nMax 0.018ms\nMean 0.018ms\nMedian 0.018ms\nCPU 0.018ms"
+          },
+          {
+            "name": "Scope apply (transaction, 1000 spans)",
+            "value": 0.017968656000562078,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.018ms\nMax 0.018ms\nMean 0.018ms\nMedian 0.018ms\nCPU 0.018ms"
           }
         ]
       }
