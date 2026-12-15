@@ -24,6 +24,8 @@
 
 #define NONE UINT32_MAX
 
+#define FIBONACCI_HASH_64 UINT64_C(0x9e3779b97f4a7c15)
+
 typedef struct {
     uint32_t frame;
     uint32_t count;
@@ -157,7 +159,7 @@ static uint32_t
 slot_of(const sentry_app_hang_flamegraph_t *fg, uint64_t addr)
 {
     uint32_t slot
-        = (uint32_t)((addr * 0x9e3779b97f4a7c15ull) >> 32) & fg->slot_mask;
+        = (uint32_t)((addr * FIBONACCI_HASH_64) >> 32) & fg->slot_mask;
     while (fg->slots[slot] != NONE && fg->frames[fg->slots[slot]] != addr) {
         slot = (slot + 1) & fg->slot_mask;
     }
