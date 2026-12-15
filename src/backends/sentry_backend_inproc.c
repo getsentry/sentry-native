@@ -623,6 +623,7 @@ make_signal_event(const struct signal_slot *sig_slot,
     sentry_value_t event = sentry_value_new_event();
     sentry_value_set_by_key(
         event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
+    sentry__event_ensure_contexts(event, 0);
 
     sentry_value_t exc = sentry_value_new_exception(
         sig_slot ? sig_slot->signame : "UNKNOWN_SIGNAL",
@@ -683,7 +684,6 @@ make_signal_event(const struct signal_slot *sig_slot,
     sentry_event_add_exception(event, exc);
 
     sentry__event_ensure_modules(event);
-    sentry__event_ensure_contexts(event, 0);
 
     return event;
 }
