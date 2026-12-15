@@ -1852,7 +1852,9 @@ native_backend_except(sentry_backend_t *backend, const sentry_ucontext_t *uctx)
         sentry_value_t event = sentry_value_new_event();
         sentry_value_set_by_key(
             event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
-        sentry__event_ensure_contexts(event, 0);
+        if (options->on_crash_func || options->before_send_func) {
+            sentry__event_ensure_contexts(event, 0);
+        }
         sentry_crash_context_t *ctx
             = state && state->ipc ? state->ipc->shmem : NULL;
         if (ctx) {
