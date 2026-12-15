@@ -324,7 +324,7 @@ jobs:
             VS_GENERATOR_TOOLSET: ClangCL
             shards: [native, crashpad, breakpad, inproc, none]
     name: ${{ matrix.name }}
-    uses: ./.github/workflows/test.yml
+    uses: ./.github/workflows/test-sharded.yml
     with:
       config: ${{ toJSON(matrix) }}
       shards: ${{ toJSON(matrix.shards) }}
