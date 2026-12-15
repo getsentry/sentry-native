@@ -783,6 +783,18 @@ static
         || ((double)rnd / (double)UINT64_MAX) <= probability;
 }
 
+static void
+sentry__event_merge_contexts(sentry_value_t event, sentry_value_t contexts)
+{
+    sentry_value_t event_contexts = sentry_value_get_by_key(event, "contexts");
+    if (sentry_value_is_null(event_contexts)) {
+        sentry_value_set_by_key(event, "contexts", contexts);
+    } else {
+        sentry__value_merge_objects(event_contexts, contexts);
+        sentry_value_decref(contexts);
+    }
+}
+
 sentry_uuid_t
 sentry__capture_event(
     sentry_value_t event, sentry_scope_t *local_scope, sentry_hint_t *hint)
@@ -810,7 +822,7 @@ sentry__capture_event(
             if (options->attach_stacktrace) {
                 attach_current_stacktrace(event);
             }
-            sentry__event_ensure_contexts(event, 0);
+            sentry__event_merge_contexts(event, sentry__get_memory_context(0));
             event = sentry__prepare_event(options, event, local_scope);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
             event = sentry__invoke_before_send(options, event, hint);
@@ -958,18 +970,11 @@ sentry__event_ensure_modules(sentry_value_t event)
 void
 sentry__event_ensure_contexts(sentry_value_t event, uint32_t pid)
 {
-    sentry_value_t defaults = sentry__get_memory_context(pid);
-    sentry_value_t contexts = sentry__build_contexts();
-    sentry__value_merge_objects(defaults, contexts);
-    sentry_value_decref(contexts);
-
-    contexts = sentry_value_get_by_key(event, "contexts");
-    if (sentry_value_is_null(contexts)) {
-        sentry_value_set_by_key(event, "contexts", defaults);
-    } else {
-        sentry__value_merge_objects(contexts, defaults);
-        sentry_value_decref(defaults);
-    }
+    sentry_value_t contexts = sentry__get_memory_context(pid);
+    sentry_value_t defaults = sentry__build_contexts();
+    sentry__value_merge_objects(contexts, defaults);
+    sentry_value_decref(defaults);
+    sentry__event_merge_contexts(event, contexts);
 }
 
 sentry_value_t
@@ -2203,7 +2208,7 @@ capture_minidump(sentry_path_t *dump_path)
             event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
         sentry_hint_t hint;
         sentry__hint_init(&hint);
-        sentry__event_ensure_contexts(event, 0);
+        sentry__event_merge_contexts(event, sentry__get_memory_context(0));
         event = sentry__prepare_event(options, event, NULL);
         event = sentry__invoke_before_send(options, event, &hint);
         sentry_envelope_t *envelope = sentry__enclose_event(
