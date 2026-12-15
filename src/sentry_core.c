@@ -812,15 +812,7 @@ sentry__capture_event(
             }
             // the Android SDK adds its device context only if none exists
 #ifndef SENTRY_PLATFORM_ANDROID
-            sentry_value_t memory = sentry__get_memory_context(0);
-            sentry_value_t contexts
-                = sentry_value_get_by_key(event, "contexts");
-            if (sentry_value_is_null(contexts)) {
-                sentry_value_set_by_key(event, "contexts", memory);
-            } else {
-                sentry__value_merge_objects(contexts, memory);
-                sentry_value_decref(memory);
-            }
+            sentry__event_ensure_contexts(event, 0);
 #endif
             event = sentry__prepare_event(options, event, local_scope);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
@@ -963,6 +955,24 @@ sentry__event_ensure_modules(sentry_value_t event)
         if (!had_debug_meta) {
             sentry_value_set_by_key(event, "debug_meta", debug_meta);
         }
+    }
+}
+
+void
+sentry__event_ensure_contexts(sentry_value_t event, uint32_t pid)
+{
+    sentry_value_t defaults = sentry__get_memory_context(pid);
+    sentry_value_t os = sentry__get_os_context();
+    if (!sentry_value_is_null(os)) {
+        sentry_value_set_by_key(defaults, "os", os);
+    }
+
+    sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
+    if (sentry_value_is_null(contexts)) {
+        sentry_value_set_by_key(event, "contexts", defaults);
+    } else {
+        sentry__value_merge_objects(contexts, defaults);
+        sentry_value_decref(defaults);
     }
 }
 

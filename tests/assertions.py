@@ -470,6 +470,7 @@ def assert_breakpad_crash(envelope):
         "level": "fatal",
     }
     assert_matches(event, expected)
+    assert_memory_context(event)
 
 
 def assert_exception(envelope):
@@ -543,6 +544,9 @@ def assert_crash_hint_attachments(envelope, callback):
         )
     )
     assert snapshot["level"] == "fatal"
+    assert snapshot["contexts"]["os"]["name"]
+    if not is_android:
+        assert_memory_context(snapshot)
     return snapshot
 
 
@@ -683,6 +687,8 @@ def assert_crashpad_upload(
         assert attachments.bytes_bin == None
     if expect_view_hierarchy:
         assert_attachment_content_view_hierarchy(attachments.view_hierarchy)
+    if sys.platform != "darwin":
+        assert_memory_context(attachments.event)
     assert attachments.minidump is not None, "minidump attachment missing"
     assert attachments.minidump.startswith(b"MDMP"), "invalid minidump signature"
     return attachments

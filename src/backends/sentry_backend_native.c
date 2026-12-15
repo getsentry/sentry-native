@@ -1862,6 +1862,7 @@ native_backend_except(sentry_backend_t *backend, const sentry_ucontext_t *uctx)
             sentry_event_add_exception(event, exc);
         }
         sentry__event_ensure_modules(event);
+        sentry__event_ensure_contexts(event, 0);
         sentry_hint_t hint;
         sentry__hint_init(&hint);
 

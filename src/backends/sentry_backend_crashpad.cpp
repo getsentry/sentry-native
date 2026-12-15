@@ -575,6 +575,7 @@ crashpad_handler(int signum, siginfo_t *info, ucontext_t *user_context)
             = sentry__value_new_event_with_id(&state->crash_event_id);
         sentry_value_set_by_key(
             crash_event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
+        sentry__event_ensure_contexts(crash_event, 0);
         sentry_hint_t hint;
         sentry__hint_init(&hint);
 

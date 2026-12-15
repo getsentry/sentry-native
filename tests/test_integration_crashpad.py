@@ -50,6 +50,7 @@ from .assertions import (
     assert_session,
     assert_gzip_file_header,
     assert_logs,
+    assert_memory_context,
     assert_user_feedback,
     wait_for,
     wait_for_file,
@@ -682,7 +683,10 @@ def test_crashpad_dumping_crash(cmake, httpserver, run_args, build_args):
         (arg for arg in run_args if arg in ("before-send", "on-crash")), None
     )
     if callback:
-        assert json.loads(attachments.callback)["level"] == "fatal"
+        callback_event = json.loads(attachments.callback)
+        assert callback_event["level"] == "fatal"
+        assert callback_event["contexts"]["os"]["name"]
+        assert_memory_context(callback_event)
     else:
         assert attachments.callback is None
     event_id = attachments.event["event_id"]

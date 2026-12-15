@@ -683,6 +683,10 @@ make_signal_event(const struct signal_slot *sig_slot,
     sentry_event_add_exception(event, exc);
 
     sentry__event_ensure_modules(event);
+    // the Android SDK adds its device context only if none exists
+#ifndef SENTRY_PLATFORM_ANDROID
+    sentry__event_ensure_contexts(event, 0);
+#endif
 
     return event;
 }
@@ -734,17 +738,6 @@ process_ucontext_deferred(const sentry_options_t *options,
 #endif
                     SENTRY_HANDLER_STRATEGY_DEFAULT;
         sentry_value_t event = make_signal_event(sig_slot, uctx, strategy);
-        // the Android SDK adds its device context only if none exists
-#ifndef SENTRY_PLATFORM_ANDROID
-        sentry_value_t memory = sentry__get_memory_context(0);
-        sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
-        if (sentry_value_is_null(contexts)) {
-            sentry_value_set_by_key(event, "contexts", memory);
-        } else {
-            sentry__value_merge_objects(contexts, memory);
-            sentry_value_decref(memory);
-        }
-#endif
         bool should_handle = true;
         sentry__write_crash_marker(options);
 

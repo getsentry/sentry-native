@@ -46,6 +46,13 @@ bool sentry__event_is_transaction(sentry_value_t event);
 void sentry__event_ensure_modules(sentry_value_t event);
 
 /**
+ * Populates missing OS and process memory event contexts.
+ *
+ * Event-provided values take precedence over collected values.
+ */
+void sentry__event_ensure_contexts(sentry_value_t event, uint32_t pid);
+
+/**
  * Invokes the configured `on_crash` callback, if any.
  *
  * Returns the callback result, or `event` unchanged when no callback is
