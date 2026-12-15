@@ -91,100 +91,85 @@ jobs:
             CC: gcc-9
             CXX: g++-9
             TEST_X86: 1
-            shards: 4
           - name: Linux Arm32 (cross-GCC + QEMU)
             os: ubuntu-24.04-arm
             CC: arm-linux-gnueabihf-gcc
             CXX: arm-linux-gnueabihf-g++
             TEST_ARM32: 1
             TEST_QEMU: 1
-            shards: 4
           - name: Linux RISC-V (cross-GCC + QEMU)
             os: ubuntu-24.04-arm
             CC: riscv64-linux-gnu-gcc
             CXX: riscv64-linux-gnu-g++
             TEST_RISCV: 1
             TEST_QEMU: 1
-            shards: 4
           - name: Linux (GCC 9.5.0)
             os: ubuntu-24.04
             CC: gcc-9
             CXX: g++-9
-            shards: 4
           - name: Linux (GCC 12.3.0)
             os: ubuntu-24.04
             CC: gcc-12
             CXX: g++-12
-            shards: 4
           - name: Linux Arm64 (GCC 14.2.0)
             os: ubuntu-24.04-arm
             CC: gcc-14
             CXX: g++-14
-            shards: 4
           - name: Linux (GCC 14.2.0)
             os: ubuntu-24.04
             CC: gcc-14
             CXX: g++-14
-            shards: 4
           - name: Linux (GCC 15 + runtime curl)
             os: ubuntu-26.04
             CC: gcc-15
             CXX: g++-15
             CMAKE_DEFINES: -DSENTRY_LINK_CURL=OFF
-            shards: 4
           - name: Linux Arm64 (GCC 14.2.0 + tsan)
             os: ubuntu-24.04-arm
             CC: gcc-14
             CXX: g++-14
             RUN_ANALYZER: tsan
-            shards: 4
           - name: Linux (GCC 14.2.0 + tsan)
             os: ubuntu-24.04
             CC: gcc-14
             CXX: g++-14
             RUN_ANALYZER: tsan
-            shards: 4
           - name: Linux (clang 11)
             os: ubuntu-22.04
             CC: clang-11
             CXX: clang++-11
-            shards: 4
           - name: Linux (clang 20 + asan + llvm-cov)
             os: ubuntu-24.04
             CC: clang-20
             CXX: clang++-20
             RUN_ANALYZER: asan,llvm-cov
-            shards: 4
           - name: Linux Arm64 (clang 20 + asan + llvm-cov)
             os: ubuntu-24.04-arm
             CC: clang-20
             CXX: clang++-20
             RUN_ANALYZER: asan,llvm-cov
-            shards: 4
           - name: Linux (clang 20 + tsan)
             os: ubuntu-24.04
             CC: clang-20
             CXX: clang++-20
             RUN_ANALYZER: tsan
-            shards: 4
           - name: Linux Arm64 (clang 20 + tsan)
             os: ubuntu-24.04-arm
             CC: clang-20
             CXX: clang++-20
             RUN_ANALYZER: tsan
-            shards: 4
           - name: Linux (clang 20 + kcov)
             os: ubuntu-24.04
             CC: clang-20
             CXX: clang++-20
             RUN_ANALYZER: kcov
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: Linux (GCC 13.3.0 + valgrind)
             CC: gcc-13
             CXX: g++-13
             os: ubuntu-24.04
             RUN_ANALYZER: valgrind
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: Linux (GCC + musl + libunwind)
             os: ubuntu-latest
             container: ghcr.io/getsentry/sentry-native-alpine:3.24
@@ -192,7 +177,6 @@ jobs:
             CXX: g++
             SYSTEM_PYTHON: 1
             CMAKE_DEFINES: -DSENTRY_LIBUNWIND_SYSTEM=ON
-            shards: 4
           - name: Linux (clang + musl + libunwind)
             os: ubuntu-latest
             container: ghcr.io/getsentry/sentry-native-alpine:3.24
@@ -200,74 +184,71 @@ jobs:
             CXX: clang++
             SYSTEM_PYTHON: 1
             CMAKE_DEFINES: -DSENTRY_LIBUNWIND_SYSTEM=ON
-            shards: 4
           - name: macOS 15 (xcode llvm)
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0
             TEST_SYSTEM_PROXY: 1
-            shards: 4
+            shards: [1, 2]
           - name: macOS 26 (xcode llvm)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
-            shards: 4
+            shards: [1, 2]
           - name: macOS 15 (xcode llvm + universal)
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0
             CMAKE_DEFINES: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: macOS 15 (clang 18 + asan + llvm-cov)
             os: macos-15-large
             CC: clang
             CXX: clang++
             SYSTEM_VERSION_COMPAT: 0
             RUN_ANALYZER: asan,llvm-cov
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: macOS 26 (arm64e + PAC test)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
             CMAKE_DEFINES: -DCMAKE_OSX_ARCHITECTURES=arm64e
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: Windows (old VS, 32-bit)
             os: windows-2022
             TEST_X86: 1
-            shards: 4
+            shards: [1, 2]
           - name: Windows (latest)
             os: windows-latest
             TEST_SYSTEM_PROXY: 1
-            shards: 4
+            shards: [1, 2]
           - name: Windows arm64
             os: windows-11-arm
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: Windows (latest, UTF-8 paths)
             os: windows-latest
             UTF8_TEST_CWD: 1
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: Windows (VS 2026, ninja + sccache)
             os: windows-2025-vs2026
             USE_SCCACHE: 1
-            shards: 4
+            shards: [1, 2]
           - name: Windows ClangCL (VS 2022 + llvm-cov)
             os: windows-2022
             VS_GENERATOR_TOOLSET: ClangCL
             RUN_ANALYZER: llvm-cov
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: Windows ClangCL (VS 2026)
             os: windows-2025-vs2026
             VS_GENERATOR_TOOLSET: ClangCL
-            shards: 4
+            shards: [1, 2, 3, 4]
           - name: LLVM-Mingw
             os: windows-latest
             TEST_MINGW: 1
             MINGW_PKG_PREFIX: x86_64-w64-mingw32
             MINGW_ASM_MASM_COMPILER: llvm-ml
             MINGW_ASM_MASM_FLAGS: -m64
-            shards: 4
           - name: Wine (Clang 21 + MinGW-w64)
             os: ubuntu-26.04
             CC: clang-21
             CXX: clang++-21
             TEST_WINE: 1
-            shards: 4
           - name: Android (API 21, NDK 23)
             os: ubuntu-latest
             ANDROID_API: 21
@@ -299,7 +280,7 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       config: ${{ toJSON(matrix) }}
-      shards: ${{ matrix.shards || 1 }}
+      shards: ${{ matrix.shards && toJSON(matrix.shards) || '[0]' }}
     secrets: inherit
 
   analyze:

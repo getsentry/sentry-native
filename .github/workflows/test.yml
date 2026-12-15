@@ -8,28 +8,15 @@ on:
         type: string
       shards:
         required: true
-        type: number
+        type: string
 
 jobs:
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      shards: ${{ steps.shards.outputs.shards }}
-    steps:
-      - id: shards
-        run: |
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json
-          print(f"shards={json.dumps(list(range(${{ inputs.shards }})))}")
-          EOF
-
   test:
-    needs: [prepare]
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.prepare.outputs.shards) }}
-    name: shard ${{ matrix.shard }}/${{ inputs.shards }}
+        shard: ${{ fromJSON(inputs.shards) }}
+    name: shard ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ${{ fromJSON(inputs.config).os }}
     container: ${{ fromJSON(inputs.config).container }}
 
@@ -55,8 +42,8 @@ jobs:
       VS_GENERATOR_TOOLSET: ${{ fromJSON(inputs.config).VS_GENERATOR_TOOLSET }}
       SYSTEM_PYTHON: ${{ fromJSON(inputs.config).SYSTEM_PYTHON }}
       UTF8_TEST_CWD: ${{ fromJSON(inputs.config).UTF8_TEST_CWD }}
-      SHARD_ID: ${{ matrix.shard }}
-      NUM_SHARDS: ${{ inputs.shards }}
+      SHARD_ID: ${{ strategy.job-index }}
+      NUM_SHARDS: ${{ strategy.job-total }}
       SENTRY_TEST_OOM_LIMIT: "4095" # ~4GB, to speed up OOM tests
       SENTRY_TEST_BUILD_ERROR_LIMIT: "10" # give up when the same build error repeats
 
