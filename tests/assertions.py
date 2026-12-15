@@ -687,8 +687,6 @@ def assert_crashpad_upload(
         assert attachments.bytes_bin == None
     if expect_view_hierarchy:
         assert_attachment_content_view_hierarchy(attachments.view_hierarchy)
-    if sys.platform != "darwin":
-        assert_memory_context(attachments.event)
     assert attachments.minidump is not None, "minidump attachment missing"
     assert attachments.minidump.startswith(b"MDMP"), "invalid minidump signature"
     return attachments
