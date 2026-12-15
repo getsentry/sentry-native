@@ -548,7 +548,6 @@ make_wine_context(sentry__wine_get_version_t wine_get_version,
         context, "name", sentry_value_new_string(runtime_name));
     sentry_value_set_by_key(
         context, "version", sentry_value_new_string(runtime_version));
-    sentry_value_freeze(context);
     return context;
 }
 
@@ -647,7 +646,6 @@ get_wine_host_os_context(void)
         }
     }
 
-    sentry_value_freeze(os);
     return os;
 }
 
@@ -681,7 +679,6 @@ sentry__get_os_context(void)
         os_ver.dwMinorVersion, os_ver.dwBuildNumber);
     sentry_value_set_by_key(os, "version", sentry_value_new_string(buf));
 
-    sentry_value_freeze(os);
     return os;
 #        pragma warning(pop)
 #    else
@@ -712,7 +709,6 @@ sentry__get_os_context(void)
     }
 
     if (at_least_one_key_successful) {
-        sentry_value_freeze(os);
         return os;
     }
 
