@@ -1322,6 +1322,34 @@ sentry__get_memory_context(uint32_t pid)
 #endif
 
 sentry_value_t
+sentry__build_contexts(void)
+{
+    sentry_value_t contexts = sentry_value_new_object();
+
+    sentry_value_t os = sentry__get_os_context();
+    if (!sentry_value_is_null(os)) {
+        sentry_value_set_by_key(contexts, "os", os);
+    }
+
+    // The Android SDK provides the device context.
+#ifndef SENTRY_PLATFORM_ANDROID
+    sentry_value_t device = sentry__get_device_context();
+    if (!sentry_value_is_null(device)) {
+        sentry_value_set_by_key(contexts, "device", device);
+    }
+#endif
+
+#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)
+    sentry_value_t wine = sentry__get_wine_context();
+    if (!sentry_value_is_null(wine)) {
+        sentry_value_set_by_key(contexts, "wine", wine);
+    }
+#endif
+
+    return contexts;
+}
+
+sentry_value_t
 sentry__build_registers(const sentry_ucontext_t *uctx)
 {
     sentry_value_t registers = sentry_value_new_object();

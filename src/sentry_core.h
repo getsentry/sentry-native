@@ -46,7 +46,7 @@ bool sentry__event_is_transaction(sentry_value_t event);
 void sentry__event_ensure_modules(sentry_value_t event);
 
 /**
- * Populates missing OS and process memory event contexts.
+ * Populates missing OS, device, runtime, and process memory event contexts.
  *
  * Event-provided values take precedence over collected values.
  */

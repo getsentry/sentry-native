@@ -490,22 +490,9 @@ get_global_scope(void)
             sentry__mutex_unlock(&g_lock);
             return NULL;
         }
-        sentry_value_set_by_key(contexts, "os", sentry__get_os_context());
-        // the Android SDK adds its device context only if none exists
-#ifndef SENTRY_PLATFORM_ANDROID
-        sentry_value_t device = sentry__get_device_context();
-        if (!sentry_value_is_null(device)) {
-            sentry_value_set_by_key(contexts, "device", device);
-        }
-#endif
-#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)
-        sentry_value_t wine_context = sentry__get_wine_context();
-        if (!sentry_value_is_null(wine_context)) {
-            sentry_value_set_by_key(contexts, "wine", wine_context);
-        } else {
-            sentry_value_decref(wine_context);
-        }
-#endif
+        sentry_value_t defaults = sentry__build_contexts();
+        sentry__value_merge_objects(contexts, defaults);
+        sentry_value_decref(defaults);
         sentry_value_freeze(contexts);
         sentry_value_freeze(sdk);
         sentry__value_replace(&data->client_sdk, sdk);

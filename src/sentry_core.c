@@ -962,12 +962,11 @@ void
 sentry__event_ensure_contexts(sentry_value_t event, uint32_t pid)
 {
     sentry_value_t defaults = sentry__get_memory_context(pid);
-    sentry_value_t os = sentry__get_os_context();
-    if (!sentry_value_is_null(os)) {
-        sentry_value_set_by_key(defaults, "os", os);
-    }
+    sentry_value_t contexts = sentry__build_contexts();
+    sentry__value_merge_objects(defaults, contexts);
+    sentry_value_decref(contexts);
 
-    sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
+    contexts = sentry_value_get_by_key(event, "contexts");
     if (sentry_value_is_null(contexts)) {
         sentry_value_set_by_key(event, "contexts", defaults);
     } else {
