@@ -683,10 +683,7 @@ make_signal_event(const struct signal_slot *sig_slot,
     sentry_event_add_exception(event, exc);
 
     sentry__event_ensure_modules(event);
-    // the Android SDK adds its device context only if none exists
-#ifndef SENTRY_PLATFORM_ANDROID
     sentry__event_ensure_contexts(event, 0);
-#endif
 
     return event;
 }

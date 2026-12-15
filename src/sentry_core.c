@@ -810,10 +810,7 @@ sentry__capture_event(
             if (options->attach_stacktrace) {
                 attach_current_stacktrace(event);
             }
-            // the Android SDK adds its device context only if none exists
-#ifndef SENTRY_PLATFORM_ANDROID
             sentry__event_ensure_contexts(event, 0);
-#endif
             event = sentry__prepare_event(options, event, local_scope);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
             event = sentry__invoke_before_send(options, event, hint);
