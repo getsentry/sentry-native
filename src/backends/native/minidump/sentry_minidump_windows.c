@@ -19,6 +19,100 @@
 #        pragma comment(lib, "dbghelp.lib")
 #    endif
 
+#    define MAX_STOWED_EXCEPTIONS 8
+
+/**
+ * Extra memory ranges for MiniDumpWriteDump: the stowed exception pointer
+ * array, and each stowed exception with its stack trace.
+ */
+typedef struct {
+    struct {
+        ULONG64 base;
+        ULONG size;
+    } ranges[1 + 2 * MAX_STOWED_EXCEPTIONS];
+    size_t count;
+    size_t next;
+} memory_ranges_t;
+
+static void
+add_memory_range(memory_ranges_t *memory, ULONG_PTR base, SIZE_T size)
+{
+    // A zero-sized range ends the enumeration.
+    if (base && size) {
+        memory->ranges[memory->count].base = base;
+        memory->ranges[memory->count].size = (ULONG)size;
+        memory->count++;
+    }
+}
+
+/**
+ * Adds the memory of stowed exceptions, which MiniDumpWriteDump does not
+ * capture because no stack references it.
+ */
+static void
+add_stowed_exceptions(
+    HANDLE process, const EXCEPTION_RECORD *record, memory_ranges_t *memory)
+{
+    if (record->ExceptionCode != STATUS_STOWED_EXCEPTION
+        || record->NumberParameters < 2) {
+        return;
+    }
+
+    ULONG_PTR array = record->ExceptionInformation[0];
+    size_t count = MIN(record->ExceptionInformation[1], MAX_STOWED_EXCEPTIONS);
+    add_memory_range(memory, array, count * sizeof(PVOID));
+
+    for (size_t i = 0; i < count; i++) {
+        PVOID address = NULL;
+        STOWED_EXCEPTION_INFORMATION_V2_9600 info = { 0 };
+        if (!ReadProcessMemory(process, (LPCVOID)(array + i * sizeof(PVOID)),
+                &address, sizeof(address), NULL)
+            || !ReadProcessMemory(process, address, &info, sizeof(info), NULL)
+            || info.Header.Signature != STOWED_EXCEPTION_V2_SIGNATURE) {
+            continue;
+        }
+
+        add_memory_range(memory, (ULONG_PTR)address, info.Header.Size);
+        if (info.ExceptionForm == STOWED_EXCEPTION_FORM_STACK_TRACE) {
+            add_memory_range(memory, (ULONG_PTR)info.StackTrace,
+                (SIZE_T)info.StackTraceWords * info.StackTraceWordSize);
+        }
+    }
+}
+
+static BOOL CALLBACK
+minidump_callback(PVOID param, const PMINIDUMP_CALLBACK_INPUT input,
+    PMINIDUMP_CALLBACK_OUTPUT output)
+{
+    memory_ranges_t *memory = (memory_ranges_t *)param;
+    switch (input->CallbackType) {
+    case IncludeModuleCallback:
+    case IncludeThreadCallback:
+    case ModuleCallback:
+    case ThreadCallback:
+    case ThreadExCallback:
+        return TRUE;
+    case MemoryCallback:
+        if (memory->next >= memory->count) {
+            return FALSE;
+        }
+        output->MemoryBase = memory->ranges[memory->next].base;
+        output->MemorySize = memory->ranges[memory->next].size;
+        memory->next++;
+        return TRUE;
+    case ReadMemoryFailureCallback:
+        // Omit unreadable memory instead of failing the dump.
+        output->Status = S_OK;
+        return TRUE;
+    case CancelCallback:
+        output->CheckCancel = FALSE;
+        output->Cancel = FALSE;
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 /**
  * Windows minidump writer
  * Windows provides MiniDumpWriteDump API which does all the heavy lifting!
@@ -129,9 +223,17 @@ sentry__write_minidump(
         exception_info.ClientPointers = FALSE;
     }
 
+    memory_ranges_t memory = { 0 };
+    add_stowed_exceptions(
+        process_handle, &ctx->platform.exception_record, &memory);
+    MINIDUMP_CALLBACK_INFORMATION callback_info
+        = { minidump_callback, &memory };
+    PMINIDUMP_CALLBACK_INFORMATION callback
+        = memory.count > 0 ? &callback_info : NULL;
+
     // Write minidump using Windows API
     BOOL success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
-        file_handle, dump_type, &exception_info, NULL, NULL);
+        file_handle, dump_type, &exception_info, NULL, callback);
 
     DWORD error = GetLastError();
 
@@ -146,8 +248,9 @@ sentry__write_minidump(
         LARGE_INTEGER offset = { 0 };
         SetFilePointerEx(file_handle, offset, NULL, FILE_BEGIN);
         SetEndOfFile(file_handle);
+        memory.next = 0;
         success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
-            file_handle, dump_type, &exception_info, NULL, NULL);
+            file_handle, dump_type, &exception_info, NULL, callback);
         error = GetLastError();
     }
 
