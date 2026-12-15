@@ -1136,7 +1136,8 @@ sentry__get_device_context(void)
     return device;
 }
 
-#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)                 \
+    || defined(SENTRY_PLATFORM_XBOX)
 
 // sentry__get_memory_context() is defined in a downstream SDK.
 
