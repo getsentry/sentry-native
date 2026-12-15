@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
-    name: shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    name: ${{ matrix.shard }}
     runs-on: ${{ fromJSON(inputs.config).os }}
     container: ${{ fromJSON(inputs.config).container }}
 
@@ -47,8 +47,7 @@ jobs:
       MINGW_PKG_PREFIX: ${{ fromJSON(inputs.config).MINGW_PKG_PREFIX }}
       MINGW_ASM_MASM_COMPILER: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_COMPILER }}
       MINGW_ASM_MASM_FLAGS: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_FLAGS }}
-      SHARD_ID: ${{ strategy.job-index }}
-      NUM_SHARDS: ${{ strategy.job-total }}
+      SENTRY_TEST_SHARD: ${{ matrix.shard }}
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       SENTRY_TEST_OOM_LIMIT: "4095" # ~4GB, to speed up OOM tests
       SENTRY_TEST_BUILD_ERROR_LIMIT: "10" # give up when the same build error repeats

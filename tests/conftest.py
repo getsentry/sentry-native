@@ -55,7 +55,7 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture(scope="session")
 def cmake(tmp_path_factory):
-    cmake = CMake(tmp_path_factory)
+    cmake = CMake(tmp_path_factory, os.environ.get("SENTRY_TEST_SHARD") or None)
 
     yield cmake.compile
 
