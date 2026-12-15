@@ -3,7 +3,6 @@ import json
 import os
 import subprocess
 import pytest
-import re
 import statistics
 import sys
 import socket
@@ -24,22 +23,6 @@ EXTRA = "extra"
 RANGE = "range"
 
 gbenchmarks = {}
-
-
-def enumerate_unittests():
-    regexp = re.compile(r"XX\((.*?)\)")
-    # TODO: actually generate the `tests.inc` file with python
-    curdir = os.path.dirname(os.path.realpath(__file__))
-    with open(os.path.join(curdir, "unit/tests.inc"), "r") as testsfile:
-        for line in testsfile:
-            match = regexp.match(line)
-            if match:
-                yield match.group(1)
-
-
-def pytest_generate_tests(metafunc):
-    if "unittest" in metafunc.fixturenames:
-        metafunc.parametrize("unittest", enumerate_unittests())
 
 
 # retry known intermittent deadlocks in Breakpad tests (#1502)

@@ -180,6 +180,13 @@ def extract_request(httpserver_log, cond):
     return (None, httpserver_log)
 
 
+def format_command(cmd, args):
+    args = [str(arg) for arg in args]
+    if len(args) > 10:
+        return f"{' '.join(cmd)} ({len(args)} arguments)"
+    return " ".join([*cmd, *args])
+
+
 def run(
     cwd, exe, args, expect_failure=False, env=None, wait_for_daemon=False, **kwargs
 ):
@@ -228,11 +235,11 @@ def run(
         if expect_failure:
             assert (
                 child.returncode != 0
-            ), f"command unexpectedly successful: {exe} {" ".join(args)}"
+            ), f"command unexpectedly successful: {format_command([exe], args)}"
         else:
             assert (
                 child.returncode == 0
-            ), f"command failed unexpectedly: {exe} {" ".join(args)}"
+            ), f"command failed unexpectedly: {format_command([exe], args)}"
         if check and child.returncode:
             raise subprocess.CalledProcessError(
                 child.returncode, child.args, output=child.stdout, stderr=child.stderr
@@ -288,17 +295,15 @@ def run(
         if expect_failure:
             assert (
                 result.returncode != 0
-            ), f"command unexpectedly successful: {cmd} {" ".join(args)}"
+            ), f"command unexpectedly successful: {format_command(cmd, args)}"
         else:
             assert (
                 result.returncode == 0
-            ), f"command failed unexpectedly: {cmd} {" ".join(args)}"
+            ), f"command failed unexpectedly: {format_command(cmd, args)}"
         return result
     except subprocess.CalledProcessError:
         raise pytest.fail.Exception(
-            "running command failed: {cmd} {args}".format(
-                cmd=" ".join(cmd), args=" ".join(args)
-            )
+            f"running command failed: {format_command(cmd, args)}"
         ) from None
 
 
