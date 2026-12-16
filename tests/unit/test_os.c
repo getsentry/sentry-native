@@ -507,8 +507,16 @@ check_memory_context(sentry_envelope_t *envelope, void *data)
     TEST_CHECK_STRING_EQUAL(
         sentry_value_as_string(sentry_value_get_by_key(device, "model")), "x");
 
+    // Downstream console SDKs report the memory available to the app as
+    // `usable_memory` and leave `memory_size` unset.
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)                 \
+    || defined(SENTRY_PLATFORM_XBOX)
+    const char *memory_size_key = "usable_memory";
+#else
+    const char *memory_size_key = "memory_size";
+#endif
     uint64_t memory_size = sentry_value_as_uint64(
-        sentry_value_get_by_key(device, "memory_size"));
+        sentry_value_get_by_key(device, memory_size_key));
     uint64_t free_memory = sentry_value_as_uint64(
         sentry_value_get_by_key(device, "free_memory"));
     uint64_t app_memory = sentry_value_as_uint64(sentry_value_get_by_key(
