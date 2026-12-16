@@ -1928,10 +1928,7 @@ def test_native_reinstall(cmake, httpserver, crash_arg):
 
 @pytest.mark.parametrize("callback", ["crashing-on-crash", "hanging-on-crash"])
 def test_native_incomplete_crash(cmake, callback):
-    tmp_path = cmake(
-        ["sentry_test_integration"],
-        {"SENTRY_BACKEND": "native", "SENTRY_TRANSPORT": "none"},
-    )
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
     cmd = run_command(str(tmp_path / "sentry_test_integration"))
     env = dict(os.environ)
     if is_asan:
@@ -1939,7 +1936,7 @@ def test_native_incomplete_crash(cmake, callback):
             env.get("ASAN_OPTIONS", "") + ":handle_segv=0:allow_user_segv_handler=1"
         )
     child = subprocess.Popen(
-        [*cmd, "log", "initial-scope", "no-setup", callback, "abort"],
+        [*cmd, "log", "initial-scope", "no-setup", "no-transport", callback, "abort"],
         cwd=tmp_path,
         env=env,
         stdout=subprocess.DEVNULL,

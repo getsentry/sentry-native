@@ -25,7 +25,7 @@ def _run_logger_crash_test(backend, cmake, logger_option):
     """
     tmp_path = cmake(
         ["sentry_test_integration"],
-        {"SENTRY_BACKEND": backend, "SENTRY_TRANSPORT": "none"},
+        {"SENTRY_BACKEND": backend},
     )
 
     # Run the example with the specified logger option - expect it to crash
@@ -33,6 +33,7 @@ def _run_logger_crash_test(backend, cmake, logger_option):
         tmp_path,
         "sentry_test_integration",
         [
+            "no-transport",
             logger_option,  # enable or disable logging during crash
             "log",  # Enable debug logging
             "test-logger",  # Use our custom test logger
