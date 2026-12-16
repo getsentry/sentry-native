@@ -78,6 +78,7 @@ typedef struct {
     uint64_t start;
     uint64_t end;
     uint64_t offset;
+    uint64_t elf_offset; // File offset of the ELF image base
     char permissions[5]; // "rwxp"
     char name[256];
 } memory_mapping_t;
@@ -442,6 +443,7 @@ parse_proc_maps(minidump_writer_t *writer)
             mapping->start = start;
             mapping->end = end;
             mapping->offset = offset;
+            mapping->elf_offset = 0;
             memcpy(mapping->permissions, perms, 4);
             mapping->permissions[4] = '\0';
 
@@ -1527,8 +1529,8 @@ typedef struct {
  * image's load range instead of by file name.
  */
 static size_t
-resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
-    size_t max_modules)
+resolve_modules(
+    minidump_writer_t *writer, resolved_module_t *modules, size_t max_modules)
 {
     size_t module_count = 0;
 
@@ -1538,7 +1540,7 @@ resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
     size_t skip_count = 0;
 
     for (size_t i = 0; i < writer->mapping_count; i++) {
-        const memory_mapping_t *mapping = &writer->mappings[i];
+        memory_mapping_t *mapping = &writer->mappings[i];
 
         // Skip anonymous and special kernel mappings ([stack], [vdso], etc.)
         if (mapping->name[0] == '\0' || mapping->name[0] == '[') {
@@ -1580,6 +1582,7 @@ resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
         }
 
         if (mod) {
+            mapping->elf_offset = mod->elf_offset;
             // Extend the existing module to cover this segment.
             if (mapping->end > mod->end) {
                 mod->end = mapping->end;
@@ -1625,6 +1628,7 @@ resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
         mod->base = mapping->start;
         mod->end = mapping->end;
         mod->elf_offset = embedded ? mapping->offset : 0;
+        mapping->elf_offset = mod->elf_offset;
         mod->elf_size
             = sentry__elf_compute_size_from_phdrs(mod->name, mod->elf_offset);
     }
@@ -2033,20 +2037,29 @@ elf_file_offset_is_data(const memory_mapping_t *mapping, uint64_t file_offset)
 
     struct stat st;
     ElfW(Ehdr) ehdr;
-    if (fstat(fd, &st) != 0 || st.st_size < 0
-        || pread(fd, &ehdr, sizeof(ehdr), 0) != (ssize_t)sizeof(ehdr)
-        || memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0
-        || !sentry__elf_has_shdr_size(ehdr.e_ident, ehdr.e_shentsize)
-        || ehdr.e_shoff == 0 || ehdr.e_shnum == 0) {
+    if (fstat(fd, &st) != 0 || st.st_size < 0) {
         close(fd);
         return false;
     }
 
     uint64_t file_size = (uint64_t)st.st_size;
+    uint64_t elf_offset = mapping->elf_offset;
+    if (elf_offset > file_size || file_offset < elf_offset
+        || (uint64_t)(off_t)elf_offset != elf_offset
+        || pread(fd, &ehdr, sizeof(ehdr), (off_t)elf_offset)
+            != (ssize_t)sizeof(ehdr)
+        || memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0
+        || !sentry__elf_has_shdr_size(ehdr.e_ident, ehdr.e_shentsize)
+        || ehdr.e_shoff == 0 || ehdr.e_shnum == 0
+        || ehdr.e_shoff > file_size - elf_offset) {
+        close(fd);
+        return false;
+    }
+
+    uint64_t shoff = elf_offset + ehdr.e_shoff;
     size_t shdr_size = (size_t)ehdr.e_shentsize * ehdr.e_shnum;
     if (shdr_size > SENTRY_ELF_MAX_METADATA_SECTION_SIZE
-        || ehdr.e_shoff > file_size || shdr_size > file_size - ehdr.e_shoff
-        || (uint64_t)(off_t)ehdr.e_shoff != ehdr.e_shoff) {
+        || shdr_size > file_size - shoff || (uint64_t)(off_t)shoff != shoff) {
         close(fd);
         return false;
     }
@@ -2057,17 +2070,18 @@ elf_file_offset_is_data(const memory_mapping_t *mapping, uint64_t file_offset)
         return false;
     }
 
+    uint64_t relative_offset = file_offset - elf_offset;
     bool found = false;
-    if (pread(fd, sections, shdr_size, (off_t)ehdr.e_shoff)
-        == (ssize_t)shdr_size) {
+    if (pread(fd, sections, shdr_size, (off_t)shoff) == (ssize_t)shdr_size) {
         for (size_t i = 0; i < ehdr.e_shnum; i++) {
             const ElfW(Shdr) *sh = &sections[i];
             if ((sh->sh_flags & SHF_ALLOC) != 0
                 && (sh->sh_flags & SHF_EXECINSTR) == 0
-                && sh->sh_type != SHT_NOBITS && sh->sh_offset <= file_size
-                && sh->sh_size <= file_size - sh->sh_offset
-                && file_offset >= sh->sh_offset
-                && file_offset - sh->sh_offset < sh->sh_size) {
+                && sh->sh_type != SHT_NOBITS
+                && sh->sh_offset <= file_size - elf_offset
+                && sh->sh_size <= file_size - elf_offset - sh->sh_offset
+                && relative_offset >= sh->sh_offset
+                && relative_offset - sh->sh_offset < sh->sh_size) {
                 found = true;
                 break;
             }
