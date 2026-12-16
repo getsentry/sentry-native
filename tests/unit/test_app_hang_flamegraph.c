@@ -383,7 +383,47 @@ make_module(const char *code_file, uint64_t addr, int32_t size)
     snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)addr);
     sentry_value_set_by_key(module, "image_addr", sentry_value_new_string(buf));
     sentry_value_set_by_key(module, "image_size", sentry_value_new_int32(size));
+    sentry_value_set_by_key(module, "debug_id",
+        sentry_value_new_string("00000000-0000-0000-0000-000000000001-1"));
     return module;
+}
+
+SENTRY_TEST(app_hang_flamegraph_omits_images_without_debug_id)
+{
+    sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
+    TEST_ASSERT(!!fg);
+    void *ips[] = { IP(0x1000), IP(0x2000) };
+    sentry__app_hang_flamegraph_add_sample(fg, ips, 2);
+
+    sentry_value_t modules = sentry_value_new_list();
+    sentry_value_append(
+        modules, make_module("/opt/game/MyGame", 0x1000, 0x1000));
+    sentry_value_t libc
+        = make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x2000, 0x1000);
+    sentry_value_remove_by_key(libc, "debug_id");
+    sentry_value_append(modules, libc);
+
+    sentry_value_t graph = flamegraph_value(fg, 1, modules, NULL, 0);
+    check_valid(graph);
+    // Frames in a module without a debug ID keep their package, but the module
+    // itself is omitted from the symbolication images.
+    sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 2);
+    for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
+        sentry_value_t frame = sentry_value_get_by_index(frames, i);
+        TEST_CHECK(
+            !sentry_value_is_null(sentry_value_get_by_key(frame, "package")));
+    }
+    sentry_value_t images = sentry_value_get_by_key(
+        sentry_value_get_by_key(graph, "debug_meta"), "images");
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 1);
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(
+            sentry_value_get_by_index(images, 0), "code_file")),
+        "/opt/game/MyGame");
+    sentry_value_decref(graph);
+    sentry_value_decref(modules);
+    sentry__app_hang_flamegraph_free(fg);
 }
 
 SENTRY_TEST(app_hang_flamegraph_module_edges)

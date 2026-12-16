@@ -40,6 +40,24 @@ sentry__app_hang_make_event(void **ips, size_t frame_count, uint64_t freeze_ms)
     sentry_value_set_stacktrace(exc, ips, frame_count);
 
     sentry_event_add_exception(event, exc);
+
+    sentry_value_t modules = sentry_get_modules_list();
+    if (!sentry_value_is_null(modules)) {
+        sentry_value_t images = sentry_value_new_list();
+        const size_t count = sentry_value_get_length(modules);
+        for (size_t i = 0; i < count; i++) {
+            sentry_value_t module = sentry_value_get_by_index(modules, i);
+            if (!sentry_value_is_null(
+                    sentry_value_get_by_key(module, "debug_id"))) {
+                sentry_value_append(images, sentry_value_incref(module));
+            }
+        }
+        sentry_value_freeze(images);
+        sentry_value_decref(modules);
+        sentry_value_t debug_meta = sentry_value_new_object();
+        sentry_value_set_by_key(debug_meta, "images", images);
+        sentry_value_set_by_key(event, "debug_meta", debug_meta);
+    }
     return event;
 }
 
