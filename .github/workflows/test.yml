@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: unit 1/1
+          - name: unit
             paths: tests/test_unit.py
           - backend: native
           - backend: crashpad
