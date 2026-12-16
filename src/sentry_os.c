@@ -1227,10 +1227,6 @@ sentry__get_memory_context(uint32_t pid)
             set_context_value(contexts, "device", "free_memory",
                 memory_size > used ? memory_size - used : 0);
         }
-        uint64_t usable = ((uint64_t)vm.active_count + vm.inactive_count
-                              + vm.wire_count + vm.free_count)
-            * page_size;
-        set_context_value(contexts, "device", "usable_memory", usable);
     }
     mach_port_deallocate(mach_task_self(), host);
     return contexts;
