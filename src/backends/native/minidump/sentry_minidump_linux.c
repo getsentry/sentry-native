@@ -2024,6 +2024,61 @@ find_mapping_for_addr(const minidump_writer_t *writer, uint64_t addr)
 }
 
 static bool
+elf_file_offset_is_data(const memory_mapping_t *mapping, uint64_t file_offset)
+{
+    int fd = sentry__elf_open(mapping->name);
+    if (fd < 0) {
+        return false;
+    }
+
+    struct stat st;
+    ElfW(Ehdr) ehdr;
+    if (fstat(fd, &st) != 0 || st.st_size < 0
+        || pread(fd, &ehdr, sizeof(ehdr), 0) != (ssize_t)sizeof(ehdr)
+        || memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0
+        || !sentry__elf_has_shdr_size(ehdr.e_ident, ehdr.e_shentsize)
+        || ehdr.e_shoff == 0 || ehdr.e_shnum == 0) {
+        close(fd);
+        return false;
+    }
+
+    uint64_t file_size = (uint64_t)st.st_size;
+    size_t shdr_size = (size_t)ehdr.e_shentsize * ehdr.e_shnum;
+    if (shdr_size > SENTRY_ELF_MAX_METADATA_SECTION_SIZE
+        || ehdr.e_shoff > file_size || shdr_size > file_size - ehdr.e_shoff
+        || (uint64_t)(off_t)ehdr.e_shoff != ehdr.e_shoff) {
+        close(fd);
+        return false;
+    }
+
+    ElfW(Shdr) *sections = sentry_malloc(shdr_size);
+    if (!sections) {
+        close(fd);
+        return false;
+    }
+
+    bool found = false;
+    if (pread(fd, sections, shdr_size, (off_t)ehdr.e_shoff)
+        == (ssize_t)shdr_size) {
+        for (size_t i = 0; i < ehdr.e_shnum; i++) {
+            const ElfW(Shdr) *sh = &sections[i];
+            if ((sh->sh_flags & SHF_ALLOC) != 0
+                && (sh->sh_flags & SHF_EXECINSTR) == 0
+                && sh->sh_type != SHT_NOBITS && sh->sh_offset <= file_size
+                && sh->sh_size <= file_size - sh->sh_offset
+                && file_offset >= sh->sh_offset
+                && file_offset - sh->sh_offset < sh->sh_size) {
+                found = true;
+                break;
+            }
+        }
+    }
+    sentry_free(sections);
+    close(fd);
+    return found;
+}
+
+static bool
 linux_indirect_is_capturable(void *ctx, uint64_t addr)
 {
     const minidump_writer_t *writer = (const minidump_writer_t *)ctx;
@@ -2031,15 +2086,23 @@ linux_indirect_is_capturable(void *ctx, uint64_t addr)
     if (!m) {
         return false;
     }
-    // Must be readable, not executable. This admits [heap], anonymous rw-p
-    // mappings (typical heap allocators), and file-backed r--p mappings such
-    // as .rodata. It rejects code pages, which return addresses on the stack
-    // would otherwise pull in, and rwx JIT pages (rare and risky).
+    // Must be readable. This admits [heap], anonymous rw-p mappings (typical
+    // heap allocators), file-backed r--p mappings such as .rodata, and
+    // non-executable sections of file-backed executable mappings when the
+    // linker merges .rodata into the text segment. It rejects executable
+    // pages and rwx JIT mappings.
     if (m->permissions[0] != 'r') {
         return false;
     }
     if (m->permissions[2] == 'x') {
-        return false;
+        if (m->permissions[1] == 'w' || m->name[0] != '/') {
+            return false;
+        }
+        uint64_t file_offset = m->offset + (addr - m->start);
+        if (file_offset < m->offset) {
+            return false;
+        }
+        return elf_file_offset_is_data(m, file_offset);
     }
     if (m->permissions[1] != 'w') {
         return m->name[0] == '/';
