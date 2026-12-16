@@ -83,6 +83,11 @@ typedef struct {
     char name[256];
 } memory_mapping_t;
 
+typedef struct {
+    uint64_t start;
+    uint64_t end;
+} rodata_range_t;
+
 /**
  * Minidump writer context
  * Note: fd and current_offset must be first to match minidump_writer_base_t
@@ -122,6 +127,12 @@ typedef struct {
 
     // Ptrace state
     bool ptrace_attached;
+
+    // Non-executable allocated sections of file-backed r-x mappings. They
+    // share executable mappings with code, so the SMART-mode indirect walker
+    // matches them by address instead of by mapping permissions.
+    rodata_range_t *rodata;
+    size_t rodata_count;
 } minidump_writer_t;
 
 /**
@@ -2027,25 +2038,66 @@ find_mapping_for_addr(const minidump_writer_t *writer, uint64_t addr)
     return NULL;
 }
 
+#    define SENTRY_LINUX_MAX_RODATA_RANGES (SENTRY_CRASH_MAX_MAPPINGS * 4)
+
+typedef struct {
+    rodata_range_t *items;
+    size_t count;
+    size_t capacity;
+} rodata_ranges_t;
+
 static bool
-elf_file_offset_is_data(const memory_mapping_t *mapping, uint64_t file_offset)
+rodata_ranges_add(rodata_ranges_t *ranges, uint64_t start, uint64_t end)
+{
+    if (start >= end) {
+        return true;
+    }
+    if (ranges->count == ranges->capacity) {
+        if (ranges->capacity >= SENTRY_LINUX_MAX_RODATA_RANGES) {
+            return false;
+        }
+        size_t capacity = ranges->capacity ? ranges->capacity * 2 : 64;
+        if (capacity > SENTRY_LINUX_MAX_RODATA_RANGES) {
+            capacity = SENTRY_LINUX_MAX_RODATA_RANGES;
+        }
+        rodata_range_t *grown
+            = sentry_malloc(capacity * sizeof(rodata_range_t));
+        if (!grown) {
+            return false;
+        }
+        if (ranges->items) {
+            memcpy(
+                grown, ranges->items, ranges->count * sizeof(rodata_range_t));
+            sentry_free(ranges->items);
+        }
+        ranges->items = grown;
+        ranges->capacity = capacity;
+    }
+    ranges->items[ranges->count].start = start;
+    ranges->items[ranges->count].end = end;
+    ranges->count++;
+    return true;
+}
+
+static bool
+add_mapping_rodata_ranges(
+    const memory_mapping_t *mapping, rodata_ranges_t *ranges)
 {
     int fd = sentry__elf_open(mapping->name);
     if (fd < 0) {
-        return false;
+        return true;
     }
 
     struct stat st;
     ElfW(Ehdr) ehdr;
     if (fstat(fd, &st) != 0 || st.st_size < 0) {
         close(fd);
-        return false;
+        return true;
     }
 
     uint64_t file_size = (uint64_t)st.st_size;
     uint64_t elf_offset = mapping->elf_offset;
-    if (elf_offset > file_size || file_offset < elf_offset
-        || (uint64_t)(off_t)elf_offset != elf_offset
+    if (elf_offset > file_size || (uint64_t)(off_t)elf_offset != elf_offset
         || pread(fd, &ehdr, sizeof(ehdr), (off_t)elf_offset)
             != (ssize_t)sizeof(ehdr)
         || memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0
@@ -2053,7 +2105,7 @@ elf_file_offset_is_data(const memory_mapping_t *mapping, uint64_t file_offset)
         || ehdr.e_shoff == 0 || ehdr.e_shnum == 0
         || ehdr.e_shoff > file_size - elf_offset) {
         close(fd);
-        return false;
+        return true;
     }
 
     uint64_t shoff = elf_offset + ehdr.e_shoff;
@@ -2061,35 +2113,133 @@ elf_file_offset_is_data(const memory_mapping_t *mapping, uint64_t file_offset)
     if (shdr_size > SENTRY_ELF_MAX_METADATA_SECTION_SIZE
         || shdr_size > file_size - shoff || (uint64_t)(off_t)shoff != shoff) {
         close(fd);
-        return false;
+        return true;
     }
 
     ElfW(Shdr) *sections = sentry_malloc(shdr_size);
     if (!sections) {
         close(fd);
-        return false;
+        return true;
     }
 
-    uint64_t relative_offset = file_offset - elf_offset;
-    bool found = false;
-    if (pread(fd, sections, shdr_size, (off_t)shoff) == (ssize_t)shdr_size) {
+    bool ok = true;
+    if (pread(fd, sections, shdr_size, (off_t)shoff) == (ssize_t)shdr_size
+        && mapping->end >= mapping->start && mapping->offset >= elf_offset
+        && mapping->offset < file_size) {
+        uint64_t map_size = mapping->end - mapping->start;
+        uint64_t map_end;
+        if (map_size > UINT64_MAX - mapping->offset) {
+            goto done;
+        }
+        map_end = mapping->offset + map_size;
+        if (map_end > file_size) {
+            map_end = file_size;
+        }
         for (size_t i = 0; i < ehdr.e_shnum; i++) {
             const ElfW(Shdr) *sh = &sections[i];
-            if ((sh->sh_flags & SHF_ALLOC) != 0
-                && (sh->sh_flags & SHF_EXECINSTR) == 0
-                && sh->sh_type != SHT_NOBITS
-                && sh->sh_offset <= file_size - elf_offset
-                && sh->sh_size <= file_size - elf_offset - sh->sh_offset
-                && relative_offset >= sh->sh_offset
-                && relative_offset - sh->sh_offset < sh->sh_size) {
-                found = true;
+            if ((sh->sh_flags & SHF_ALLOC) == 0
+                || (sh->sh_flags & SHF_EXECINSTR) != 0
+                || sh->sh_type == SHT_NOBITS
+                || sh->sh_offset > file_size - elf_offset
+                || sh->sh_size > file_size - elf_offset - sh->sh_offset) {
+                continue;
+            }
+            uint64_t section_start = elf_offset + sh->sh_offset;
+            uint64_t section_end = section_start + sh->sh_size;
+            if (section_end <= mapping->offset || section_start >= map_end) {
+                continue;
+            }
+            uint64_t start = section_start > mapping->offset ? section_start
+                                                             : mapping->offset;
+            uint64_t end = section_end < map_end ? section_end : map_end;
+            uint64_t va_start = mapping->start + (start - mapping->offset);
+            uint64_t va_end = mapping->start + (end - mapping->offset);
+            if (!rodata_ranges_add(ranges, va_start, va_end)) {
+                ok = false;
                 break;
             }
         }
     }
+done:
     sentry_free(sections);
     close(fd);
-    return found;
+    return ok;
+}
+
+static int
+compare_rodata_ranges(const void *a, const void *b)
+{
+    const rodata_range_t *ra = (const rodata_range_t *)a;
+    const rodata_range_t *rb = (const rodata_range_t *)b;
+    if (ra->start < rb->start) {
+        return -1;
+    }
+    if (ra->start > rb->start) {
+        return 1;
+    }
+    if (ra->end < rb->end) {
+        return -1;
+    }
+    if (ra->end > rb->end) {
+        return 1;
+    }
+    return 0;
+}
+
+static void
+collect_rodata_ranges(minidump_writer_t *writer)
+{
+    rodata_ranges_t ranges = { 0 };
+    for (size_t i = 0; i < writer->mapping_count; i++) {
+        const memory_mapping_t *m = &writer->mappings[i];
+        if (m->permissions[0] != 'r' || m->permissions[1] == 'w'
+            || m->permissions[2] != 'x' || m->name[0] != '/') {
+            continue;
+        }
+        if (!add_mapping_rodata_ranges(m, &ranges)) {
+            sentry_free(ranges.items);
+            return;
+        }
+    }
+    if (ranges.count == 0) {
+        sentry_free(ranges.items);
+        return;
+    }
+
+    qsort(ranges.items, ranges.count, sizeof(ranges.items[0]),
+        compare_rodata_ranges);
+    size_t merged = 0;
+    for (size_t i = 0; i < ranges.count; i++) {
+        if (merged > 0
+            && ranges.items[i].start <= ranges.items[merged - 1].end) {
+            if (ranges.items[i].end > ranges.items[merged - 1].end) {
+                ranges.items[merged - 1].end = ranges.items[i].end;
+            }
+        } else {
+            ranges.items[merged++] = ranges.items[i];
+        }
+    }
+    writer->rodata = ranges.items;
+    writer->rodata_count = merged;
+}
+
+static bool
+is_rodata_range(const minidump_writer_t *writer, uint64_t addr)
+{
+    size_t lo = 0;
+    size_t hi = writer->rodata_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const rodata_range_t *range = &writer->rodata[mid];
+        if (addr < range->start) {
+            hi = mid;
+        } else if (addr >= range->end) {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool
@@ -2112,11 +2262,7 @@ linux_indirect_is_capturable(void *ctx, uint64_t addr)
         if (m->permissions[1] == 'w' || m->name[0] != '/') {
             return false;
         }
-        uint64_t file_offset = m->offset + (addr - m->start);
-        if (file_offset < m->offset) {
-            return false;
-        }
-        return elf_file_offset_is_data(m, file_offset);
+        return is_rodata_range(writer, addr);
     }
     if (m->permissions[1] != 'w') {
         return m->name[0] == '/';
@@ -2246,6 +2392,7 @@ capture_indirect_memory(
         .ctx = writer,
     };
     minidump_writer_base_t *base = (minidump_writer_base_t *)writer;
+    collect_rodata_ranges(writer);
 
     for (size_t i = 0; i < writer->thread_stack_count; i++) {
         const minidump_memory_descriptor_t *desc = &writer->thread_stacks[i];
@@ -2276,6 +2423,10 @@ capture_indirect_memory(
             break;
         }
     }
+
+    sentry_free(writer->rodata);
+    writer->rodata = NULL;
+    writer->rodata_count = 0;
 }
 
 static ssize_t
