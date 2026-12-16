@@ -9,16 +9,13 @@ on:
 
 jobs:
   test:
+    if: ${{ !fromJSON(inputs.config).shards }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: unit 1/2
-            pytest_args: tests/test_unit.py
-            pytest_addopts: "--shard-id=0 --num-shards=2"
-          - name: unit 2/2
-            pytest_args: tests/test_unit.py
-            pytest_addopts: "--shard-id=1 --num-shards=2"
+          - name: unit 1/1
+            paths: tests/test_unit.py
           - backend: native
           - backend: crashpad
           - backend: breakpad
@@ -28,7 +25,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.config).os }}
     container: ${{ fromJSON(inputs.config).container }}
 
-    env:
+    env: &test-env
       CC: ${{ fromJSON(inputs.config).CC }}
       CXX: ${{ fromJSON(inputs.config).CXX }}
       TEST_X86: ${{ fromJSON(inputs.config).TEST_X86 }}
@@ -55,12 +52,47 @@ jobs:
       MINGW_PKG_PREFIX: ${{ fromJSON(inputs.config).MINGW_PKG_PREFIX }}
       MINGW_ASM_MASM_COMPILER: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_COMPILER }}
       MINGW_ASM_MASM_FLAGS: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_FLAGS }}
-      SENTRY_TEST_SHARD: ${{ matrix.backend }}
-      PYTEST_ARGS: ${{ matrix.pytest_args || 'tests' }}
-      PYTEST_ADDOPTS: ${{ matrix.pytest_addopts }}
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       SENTRY_TEST_OOM_LIMIT: "4095" # ~4GB, to speed up OOM tests
       SENTRY_TEST_BUILD_ERROR_LIMIT: "10" # give up when the same build error repeats
+
+      SENTRY_TEST_SHARD: ${{ matrix.backend }}
+      PYTEST_ARGS: ${{ matrix.paths || 'tests' }}
+      PYTEST_ADDOPTS: ${{ matrix.shard && format('--shard-id={0} --num-shards={1}', matrix.shard.id, matrix.shard.count) || '' }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/test
+
+  test-analyzer:
+    if: ${{ fromJSON(inputs.config).shards == 'analyzer' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: unit 1/4
+            paths: tests/test_unit.py
+            shard: { id: 0, count: 4 }
+          - name: unit 2/4
+            paths: tests/test_unit.py
+            shard: { id: 1, count: 4 }
+          - name: unit 3/4
+            paths: tests/test_unit.py
+            shard: { id: 2, count: 4 }
+          - name: unit 4/4
+            paths: tests/test_unit.py
+            shard: { id: 3, count: 4 }
+          - backend: native
+          - backend: crashpad
+          - backend: breakpad
+          - backend: inproc
+          - backend: none
+    name: ${{ matrix.name || matrix.backend }}
+    runs-on: ${{ fromJSON(inputs.config).os }}
+    container: ${{ fromJSON(inputs.config).container }}
+    env: *test-env
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
