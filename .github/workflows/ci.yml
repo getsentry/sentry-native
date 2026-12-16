@@ -181,12 +181,6 @@ jobs:
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0
             CMAKE_DEFINES: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64
-          - name: macOS 15 (clang 18 + asan + llvm-cov)
-            os: macos-15-large
-            CC: clang
-            CXX: clang++
-            SYSTEM_VERSION_COMPAT: 0
-            RUN_ANALYZER: asan,llvm-cov
           - name: macOS 26 (arm64e + PAC test)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
@@ -324,6 +318,12 @@ jobs:
             CXX: g++-13
             os: ubuntu-24.04
             RUN_ANALYZER: valgrind
+          - name: macOS 15 (clang 18 + asan + llvm-cov)
+            os: macos-15-large
+            CC: clang
+            CXX: clang++
+            SYSTEM_VERSION_COMPAT: 0
+            RUN_ANALYZER: asan,llvm-cov
     name: ${{ matrix.name }}
     uses: ./.github/workflows/test-analyzer.yml
     with:
