@@ -66,6 +66,7 @@ jobs:
           cmake -B sentry-native-xcode -GXcode -DCMAKE_SYSTEM_NAME=iOS -DSENTRY_BACKEND=breakpad
           xcodebuild build -project sentry-native-xcode/Sentry-Native.xcodeproj -sdk iphonesimulator
 
+  # not sharded (each shard would boot its own emulator)
   test-android:
     needs: [changes]
     if: ${{ needs.changes.outputs.skip != 'true' }}
