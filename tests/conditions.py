@@ -62,3 +62,5 @@ has_oom = sys.platform != "linux" and not is_asan and not is_valgrind
 has_native = not (is_asan and sys.platform == "darwin")
 
 has_sccache = os.environ.get("USE_SCCACHE") and shutil.which("sccache")
+
+test_shard = os.environ.get("SENTRY_TEST_SHARD") or None

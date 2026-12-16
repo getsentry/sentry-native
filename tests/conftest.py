@@ -12,7 +12,7 @@ import threading
 from datetime import datetime, timedelta, UTC
 from . import adb, run
 from .cmake import CMake, build_stats, format_build_stats
-from .conditions import has_sccache, is_android, is_wine
+from .conditions import has_sccache, is_android, is_wine, test_shard
 import tests
 
 LABEL = "label"
@@ -55,7 +55,7 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture(scope="session")
 def cmake(tmp_path_factory):
-    cmake = CMake(tmp_path_factory, os.environ.get("SENTRY_TEST_SHARD") or None)
+    cmake = CMake(tmp_path_factory, test_shard)
 
     yield cmake.compile
 
