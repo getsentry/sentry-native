@@ -6,17 +6,31 @@ on:
       config:
         required: true
         type: string
-      shards:
-        required: true
-        type: string
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards) }}
-    name: ${{ matrix.shard }}
+        include:
+          - name: unit 1/4
+            pytest_args: tests/test_unit.py
+            pytest_addopts: "--shard-id=0 --num-shards=4"
+          - name: unit 2/4
+            pytest_args: tests/test_unit.py
+            pytest_addopts: "--shard-id=1 --num-shards=4"
+          - name: unit 3/4
+            pytest_args: tests/test_unit.py
+            pytest_addopts: "--shard-id=2 --num-shards=4"
+          - name: unit 4/4
+            pytest_args: tests/test_unit.py
+            pytest_addopts: "--shard-id=3 --num-shards=4"
+          - backend: native
+          - backend: crashpad
+          - backend: breakpad
+          - backend: inproc
+          - backend: none
+    name: ${{ matrix.name || matrix.backend }}
     runs-on: ${{ fromJSON(inputs.config).os }}
     container: ${{ fromJSON(inputs.config).container }}
 
@@ -47,7 +61,9 @@ jobs:
       MINGW_PKG_PREFIX: ${{ fromJSON(inputs.config).MINGW_PKG_PREFIX }}
       MINGW_ASM_MASM_COMPILER: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_COMPILER }}
       MINGW_ASM_MASM_FLAGS: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_FLAGS }}
-      SENTRY_TEST_SHARD: ${{ matrix.shard }}
+      SENTRY_TEST_SHARD: ${{ matrix.backend }}
+      PYTEST_ARGS: ${{ matrix.pytest_args || '--ignore=tests/test_unit.py tests' }}
+      PYTEST_ADDOPTS: ${{ matrix.pytest_addopts }}
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       SENTRY_TEST_OOM_LIMIT: "4095" # ~4GB, to speed up OOM tests
       SENTRY_TEST_BUILD_ERROR_LIMIT: "10" # give up when the same build error repeats

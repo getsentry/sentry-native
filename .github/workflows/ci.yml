@@ -264,70 +264,56 @@ jobs:
             MINGW_PKG_PREFIX: x86_64-w64-mingw32
             MINGW_ASM_MASM_COMPILER: llvm-ml
             MINGW_ASM_MASM_FLAGS: -m64
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Windows (latest)
             os: windows-latest
             TEST_SYSTEM_PROXY: 1
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Linux (clang 20 + kcov)
             os: ubuntu-24.04
             CC: clang-20
             CXX: clang++-20
             RUN_ANALYZER: kcov
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Linux (GCC 13.3.0 + valgrind)
             CC: gcc-13
             CXX: g++-13
             os: ubuntu-24.04
             RUN_ANALYZER: valgrind
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: macOS 15 (xcode llvm)
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0
             TEST_SYSTEM_PROXY: 1
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: macOS 26 (xcode llvm)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: macOS 15 (xcode llvm + universal)
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0
             CMAKE_DEFINES: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: macOS 15 (clang 18 + asan + llvm-cov)
             os: macos-15-large
             CC: clang
             CXX: clang++
             SYSTEM_VERSION_COMPAT: 0
             RUN_ANALYZER: asan,llvm-cov
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: macOS 26 (arm64e + PAC test)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
             CMAKE_DEFINES: -DCMAKE_OSX_ARCHITECTURES=arm64e
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Windows arm64
             os: windows-11-arm
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Windows (latest, UTF-8 paths)
             os: windows-latest
             UTF8_TEST_CWD: 1
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Windows ClangCL (VS 2022 + llvm-cov)
             os: windows-2022
             VS_GENERATOR_TOOLSET: ClangCL
             RUN_ANALYZER: llvm-cov
-            shards: [native, crashpad, breakpad, inproc, none]
           - name: Windows ClangCL (VS 2026)
             os: windows-2025-vs2026
             VS_GENERATOR_TOOLSET: ClangCL
-            shards: [native, crashpad, breakpad, inproc, none]
     name: ${{ matrix.name }}
     uses: ./.github/workflows/test-sharded.yml
     with:
       config: ${{ toJSON(matrix) }}
-      shards: ${{ toJSON(matrix.shards) }}
     secrets: inherit
 
   analyze:

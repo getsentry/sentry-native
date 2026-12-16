@@ -315,7 +315,7 @@ runs:
       shell: bash
       run: |
         pip install --upgrade --requirement tests/requirements.txt
-        pytest --capture=no -vv --with_wer tests
+        pytest --capture=no -vv --with_wer ${PYTEST_ARGS:-tests}
 
     - name: Check NDK
       if: ${{ env['ANDROID_API'] }}
