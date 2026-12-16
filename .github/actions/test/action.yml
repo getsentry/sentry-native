@@ -152,7 +152,7 @@ runs:
       run: echo $(brew --prefix llvm@15)/bin >> $GITHUB_PATH
 
     - name: Expose llvm@18 PATH for Mac
-      if: ${{ runner.os == 'macOS' && env['MATRIX_OS'] == 'macos-15-large' && env['RUN_ANALYZER'] == 'asan,llvm-cov' }}
+      if: ${{ runner.os == 'macOS' && env['MATRIX_OS'] == 'macos-15-intel' && env['RUN_ANALYZER'] == 'asan,llvm-cov' }}
       shell: bash
       run: echo $(brew --prefix llvm@18)/bin >> $GITHUB_PATH
 
