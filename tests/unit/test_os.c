@@ -527,11 +527,20 @@ check_memory_context(sentry_envelope_t *envelope, void *data)
         TEST_CHECK_UINT64_EQUAL(app_memory, 0);
     } else if (*called == 2) {
         TEST_CHECK_UINT64_EQUAL(free_memory, 2);
+#if defined(SENTRY_PLATFORM_ANDROID)
+        TEST_CHECK_UINT64_EQUAL(memory_size, 0);
+#else
         TEST_CHECK(memory_size > 0);
+#endif
         TEST_CHECK(app_memory > 0);
     } else {
+#if defined(SENTRY_PLATFORM_ANDROID)
+        TEST_CHECK_UINT64_EQUAL(free_memory, 1);
+        TEST_CHECK_UINT64_EQUAL(memory_size, 0);
+#else
         TEST_CHECK(free_memory > 1);
         TEST_CHECK(memory_size >= free_memory);
+#endif
         TEST_CHECK(app_memory > 0);
     }
 
@@ -540,9 +549,6 @@ check_memory_context(sentry_envelope_t *envelope, void *data)
 
 SENTRY_TEST(memory_context)
 {
-#if defined(SENTRY_PLATFORM_ANDROID)
-    SKIP_TEST();
-#else
     uint64_t called = 0;
     SENTRY_TEST_OPTIONS_NEW(options);
     sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
@@ -575,5 +581,4 @@ SENTRY_TEST(memory_context)
 
     sentry_close();
     TEST_CHECK_INT_EQUAL(called, 3);
-#endif
 }

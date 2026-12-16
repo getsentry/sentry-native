@@ -1289,6 +1289,13 @@ sentry__get_memory_context(uint32_t pid)
             contexts, "app", "app_memory", value * (uint64_t)getpagesize());
     }
 
+#        if defined(SENTRY_PLATFORM_ANDROID)
+    // The Android SDK provides the device context for inproc/outbox events.
+    if (!pid) {
+        return contexts;
+    }
+#        endif
+
     read_proc_file("/proc/meminfo", buf, sizeof(buf));
     if (parse_proc_kib(buf, "MemTotal:", &value)) {
         set_context_value(contexts, "device", "memory_size", value);
