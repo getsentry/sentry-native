@@ -167,18 +167,6 @@ jobs:
             MINGW_PKG_PREFIX: x86_64-w64-mingw32
             MINGW_ASM_MASM_COMPILER: llvm-ml
             MINGW_ASM_MASM_FLAGS: -m64
-          - name: Linux (clang 20 + kcov)
-            os: ubuntu-24.04
-            CC: clang-20
-            CXX: clang++-20
-            RUN_ANALYZER: kcov
-            shards: analyzer
-          - name: Linux (GCC 13.3.0 + valgrind)
-            CC: gcc-13
-            CXX: g++-13
-            os: ubuntu-24.04
-            RUN_ANALYZER: valgrind
-            shards: analyzer
           - name: Windows (latest)
             os: windows-latest
             TEST_SYSTEM_PROXY: 1
@@ -319,6 +307,29 @@ jobs:
       config: ${{ toJSON(matrix) }}
     secrets: inherit
 
+  test-analyzer:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (clang 20 + kcov)
+            os: ubuntu-24.04
+            CC: clang-20
+            CXX: clang++-20
+            RUN_ANALYZER: kcov
+          - name: Linux (GCC 13.3.0 + valgrind)
+            CC: gcc-13
+            CXX: g++-13
+            os: ubuntu-24.04
+            RUN_ANALYZER: valgrind
+    name: ${{ matrix.name }}
+    uses: ./.github/workflows/test-analyzer.yml
+    with:
+      config: ${{ toJSON(matrix) }}
+    secrets: inherit
+
   analyze:
     needs: [changes]
     if: ${{ needs.changes.outputs.skip != 'true' }}
@@ -376,10 +387,10 @@ jobs:
   archive:
     name: Create Release Archive
     runs-on: ubuntu-latest
-    needs: [lint, test, test-android, analyze]
+    needs: [lint, test, test-analyzer, test-android, analyze]
     # only run this on pushes, combined with the CI triggers, this will only
     # run on master or the release branch
-    if: ${{ needs.test.result == 'success' && needs['test-android'].result == 'success' && needs.analyze.result == 'success' && github.event_name == 'push' }}
+    if: ${{ needs.test.result == 'success' && needs['test-analyzer'].result == 'success' && needs['test-android'].result == 'success' && needs.analyze.result == 'success' && github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
