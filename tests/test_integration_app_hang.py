@@ -16,7 +16,6 @@ from .conditions import (
     has_native,
     is_qemu,
     is_wine,
-    is_x86,
 )
 
 # The watchdog samples the hung thread from another thread, with a signal on
@@ -28,14 +27,14 @@ pytestmark = [
 ]
 
 # Where hangs are sampled into a flamegraph (`SENTRY_APP_HANG_CAN_SAMPLE`):
-# Linux without Android, macOS, and Windows x64 and ARM64 with MSVC or ClangCL
-# (not x86 or MinGW); the tests do not run on Android with http. Under Wine,
-# Python runs on Linux but the executable is a Windows MinGW build.
+# Linux without Android, macOS, and Windows with MSVC or ClangCL (not MinGW);
+# the tests do not run on Android with http. Under Wine, Python runs on Linux
+# but the executable is a Windows MinGW build.
 is_mingw = bool(os.environ.get("TEST_MINGW"))
 can_sample = (
     (sys.platform == "linux" and not is_wine)
     or sys.platform == "darwin"
-    or (sys.platform == "win32" and not is_x86 and not is_mingw)
+    or (sys.platform == "win32" and not is_mingw)
 )
 
 # On Linux, each sample interrupts the hung thread's `nanosleep` (`EINTR`); on

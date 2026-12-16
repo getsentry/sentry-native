@@ -173,8 +173,8 @@ SENTRY_TEST(thread_stackwalk_deep_stack)
     TEST_CHECK(n < DEEP_FRAMES);
     TEST_CHECK(n >= 2 && ips[n - 1] == ips[n - 2]);
 #    else
-    // In place (x86, ARM64EC, MinGW, Xbox): the live stack is walked, so its
-    // outermost frames are the thread's start, not the recursion.
+    // In place (MinGW, Xbox): the live stack is walked, so its outermost
+    // frames are the thread's start, not the recursion.
     TEST_CHECK(n >= 64);
 #    endif
 #endif
