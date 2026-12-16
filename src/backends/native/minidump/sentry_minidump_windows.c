@@ -4,6 +4,7 @@
 
 #    include <dbghelp.h>
 #    include <stdio.h>
+#    include <string.h>
 #    include <windows.h>
 
 #    include "sentry.h"
@@ -20,6 +21,8 @@
 #    endif
 
 #    define MAX_STOWED_EXCEPTIONS 8
+#    define IMAGE_DATA_PAGE_SIZE 4096
+#    define IMAGE_DATA_MAX_PAGES 256
 
 /**
  * Extra memory ranges for MiniDumpWriteDump: the stowed exception pointer
@@ -80,26 +83,140 @@ add_stowed_exceptions(
     }
 }
 
+/**
+ * Pages of loaded images (.rdata, .data) that thread stacks and registers
+ * point to.
+ * MiniDumpWithIndirectlyReferencedMemory skips memory inside images, so these
+ * are added through the MemoryCallback of MiniDumpWriteDump instead.
+ */
+typedef struct {
+    HANDLE process;
+    MEMORY_BASIC_INFORMATION region;
+    uint64_t pages[IMAGE_DATA_MAX_PAGES];
+    size_t count;
+    size_t next;
+} image_data_t;
+
+static bool
+is_image_data(const MEMORY_BASIC_INFORMATION *region)
+{
+    if (region->State != MEM_COMMIT || region->Type != MEM_IMAGE
+        || (region->Protect & PAGE_GUARD) != 0) {
+        return false;
+    }
+    DWORD protect = region->Protect & 0xFF;
+    return protect == PAGE_READONLY || protect == PAGE_READWRITE
+        || protect == PAGE_WRITECOPY;
+}
+
+static void
+consider_image_data(image_data_t *data, uintptr_t addr)
+{
+    if (data->count >= IMAGE_DATA_MAX_PAGES || addr < 0x10000) {
+        return;
+    }
+    uint64_t page = addr & ~(uint64_t)(IMAGE_DATA_PAGE_SIZE - 1);
+    for (size_t i = 0; i < data->count; i++) {
+        if (data->pages[i] == page) {
+            return;
+        }
+    }
+    // Stack words often point into the same region, so reuse the last query.
+    uintptr_t base = (uintptr_t)data->region.BaseAddress;
+    if (addr < base || addr - base >= data->region.RegionSize) {
+        if (!VirtualQueryEx(data->process, (LPCVOID)addr, &data->region,
+                sizeof(data->region))) {
+            memset(&data->region, 0, sizeof(data->region));
+            return;
+        }
+    }
+    if (is_image_data(&data->region)) {
+        data->pages[data->count++] = page;
+    }
+}
+
+static void
+scan_stack(image_data_t *data, ULONG64 start, ULONG64 end)
+{
+    ULONG64 lo = start < end ? start : end;
+    ULONG64 hi = start < end ? end : start;
+    SIZE_T size = (SIZE_T)(hi - lo);
+    void *buf = size ? sentry_malloc(size) : NULL;
+    if (!buf) {
+        return;
+    }
+    SIZE_T nread = 0;
+    ReadProcessMemory(data->process, (LPCVOID)(uintptr_t)lo, buf, size, &nread);
+    const uintptr_t *words = (const uintptr_t *)buf;
+    for (size_t i = 0; i < nread / sizeof(uintptr_t); i++) {
+        consider_image_data(data, words[i]);
+    }
+    sentry_free(buf);
+}
+
+static void
+scan_context(image_data_t *data, const void *context_ptr)
+{
+    CONTEXT context;
+    memcpy(&context, context_ptr, sizeof(context));
+#    if defined(_M_AMD64)
+    const DWORD64 regs[]
+        = { context.Rax, context.Rbx, context.Rcx, context.Rdx, context.Rsi,
+              context.Rdi, context.Rbp, context.R8, context.R9, context.R10,
+              context.R11, context.R12, context.R13, context.R14, context.R15 };
+    const size_t count = sizeof(regs) / sizeof(regs[0]);
+#    elif defined(_M_IX86)
+    const DWORD regs[] = { context.Eax, context.Ebx, context.Ecx, context.Edx,
+        context.Esi, context.Edi, context.Ebp };
+    const size_t count = sizeof(regs) / sizeof(regs[0]);
+#    elif defined(_M_ARM64)
+    // X0-X28, Fp and Lr
+    const DWORD64 *regs = context.X;
+    const size_t count = sizeof(context.X) / sizeof(context.X[0]);
+#    endif
+    for (size_t i = 0; i < count; i++) {
+        consider_image_data(data, (uintptr_t)regs[i]);
+    }
+}
+
+typedef struct {
+    memory_ranges_t memory;
+    image_data_t image;
+    bool capture_image_data;
+} minidump_callback_data_t;
+
 static BOOL CALLBACK
 minidump_callback(PVOID param, const PMINIDUMP_CALLBACK_INPUT input,
     PMINIDUMP_CALLBACK_OUTPUT output)
 {
-    memory_ranges_t *memory = (memory_ranges_t *)param;
+    minidump_callback_data_t *data = (minidump_callback_data_t *)param;
     switch (input->CallbackType) {
     case IncludeModuleCallback:
     case IncludeThreadCallback:
     case ModuleCallback:
+        return TRUE;
     case ThreadCallback:
     case ThreadExCallback:
+        if (data->capture_image_data) {
+            // MINIDUMP_THREAD_EX_CALLBACK starts with the same fields.
+            scan_stack(
+                &data->image, input->Thread.StackBase, input->Thread.StackEnd);
+            scan_context(&data->image, &input->Thread.Context);
+        }
         return TRUE;
     case MemoryCallback:
-        if (memory->next >= memory->count) {
-            return FALSE;
+        if (data->memory.next < data->memory.count) {
+            output->MemoryBase = data->memory.ranges[data->memory.next].base;
+            output->MemorySize = data->memory.ranges[data->memory.next].size;
+            data->memory.next++;
+            return TRUE;
         }
-        output->MemoryBase = memory->ranges[memory->next].base;
-        output->MemorySize = memory->ranges[memory->next].size;
-        memory->next++;
-        return TRUE;
+        if (data->capture_image_data && data->image.next < data->image.count) {
+            output->MemoryBase = data->image.pages[data->image.next++];
+            output->MemorySize = IMAGE_DATA_PAGE_SIZE;
+            return TRUE;
+        }
+        return FALSE;
     case ReadMemoryFailureCallback:
         // Omit unreadable memory instead of failing the dump.
         output->Status = S_OK;
@@ -140,6 +257,11 @@ sentry__write_minidump(
     }
     sentry_free(woutput_path);
 
+    minidump_callback_data_t callback_data = { 0 };
+    MINIDUMP_CALLBACK_INFORMATION callback_info
+        = { minidump_callback, &callback_data };
+    PMINIDUMP_CALLBACK_INFORMATION callback = NULL;
+
     MINIDUMP_TYPE dump_type;
     if (ctx->minidump_flags >= 0) {
         dump_type = (MINIDUMP_TYPE)ctx->minidump_flags;
@@ -160,6 +282,7 @@ sentry__write_minidump(
             // for crash triage; callers that want it can opt in via
             // sentry_options_set_minidump_flags() or MODE_FULL.
             dump_type = MiniDumpWithIndirectlyReferencedMemory;
+            callback_data.capture_image_data = true;
             break;
 
         case SENTRY_MINIDUMP_MODE_FULL:
@@ -192,6 +315,11 @@ sentry__write_minidump(
         }
         return -1;
     }
+    callback_data.image.process = process_handle;
+    if (callback_data.capture_image_data) {
+        // Scan the crashing thread's registers at the time of the exception.
+        scan_context(&callback_data.image, &ctx->platform.context);
+    }
 
     // Prepare exception information using original pointers from crashed
     // process
@@ -223,13 +351,11 @@ sentry__write_minidump(
         exception_info.ClientPointers = FALSE;
     }
 
-    memory_ranges_t memory = { 0 };
     add_stowed_exceptions(
-        process_handle, &ctx->platform.exception_record, &memory);
-    MINIDUMP_CALLBACK_INFORMATION callback_info
-        = { minidump_callback, &memory };
-    PMINIDUMP_CALLBACK_INFORMATION callback
-        = memory.count > 0 ? &callback_info : NULL;
+        process_handle, &ctx->platform.exception_record, &callback_data.memory);
+    if (callback_data.capture_image_data || callback_data.memory.count > 0) {
+        callback = &callback_info;
+    }
 
     // Write minidump using Windows API
     BOOL success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
@@ -248,7 +374,8 @@ sentry__write_minidump(
         LARGE_INTEGER offset = { 0 };
         SetFilePointerEx(file_handle, offset, NULL, FILE_BEGIN);
         SetEndOfFile(file_handle);
-        memory.next = 0;
+        callback_data.memory.next = 0;
+        callback_data.image.next = 0;
         success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
             file_handle, dump_type, &exception_info, NULL, callback);
         error = GetLastError();

@@ -78,9 +78,15 @@ typedef struct {
     uint64_t start;
     uint64_t end;
     uint64_t offset;
+    uint64_t elf_offset; // File offset of the ELF image base
     char permissions[5]; // "rwxp"
     char name[256];
 } memory_mapping_t;
+
+typedef struct {
+    uint64_t start;
+    uint64_t end;
+} rodata_range_t;
 
 /**
  * Minidump writer context
@@ -121,6 +127,12 @@ typedef struct {
 
     // Ptrace state
     bool ptrace_attached;
+
+    // Non-executable allocated sections of file-backed r-x mappings. They
+    // share executable mappings with code, so the SMART-mode indirect walker
+    // matches them by address instead of by mapping permissions.
+    rodata_range_t *rodata;
+    size_t rodata_count;
 } minidump_writer_t;
 
 /**
@@ -442,6 +454,7 @@ parse_proc_maps(minidump_writer_t *writer)
             mapping->start = start;
             mapping->end = end;
             mapping->offset = offset;
+            mapping->elf_offset = 0;
             memcpy(mapping->permissions, perms, 4);
             mapping->permissions[4] = '\0';
 
@@ -1527,8 +1540,8 @@ typedef struct {
  * image's load range instead of by file name.
  */
 static size_t
-resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
-    size_t max_modules)
+resolve_modules(
+    minidump_writer_t *writer, resolved_module_t *modules, size_t max_modules)
 {
     size_t module_count = 0;
 
@@ -1538,7 +1551,7 @@ resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
     size_t skip_count = 0;
 
     for (size_t i = 0; i < writer->mapping_count; i++) {
-        const memory_mapping_t *mapping = &writer->mappings[i];
+        memory_mapping_t *mapping = &writer->mappings[i];
 
         // Skip anonymous and special kernel mappings ([stack], [vdso], etc.)
         if (mapping->name[0] == '\0' || mapping->name[0] == '[') {
@@ -1580,6 +1593,7 @@ resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
         }
 
         if (mod) {
+            mapping->elf_offset = mod->elf_offset;
             // Extend the existing module to cover this segment.
             if (mapping->end > mod->end) {
                 mod->end = mapping->end;
@@ -1625,6 +1639,7 @@ resolve_modules(const minidump_writer_t *writer, resolved_module_t *modules,
         mod->base = mapping->start;
         mod->end = mapping->end;
         mod->elf_offset = embedded ? mapping->offset : 0;
+        mapping->elf_offset = mod->elf_offset;
         mod->elf_size
             = sentry__elf_compute_size_from_phdrs(mod->name, mod->elf_offset);
     }
@@ -1991,13 +2006,13 @@ should_include_region(const memory_mapping_t *mapping,
 //
 // Mirrors Windows' MiniDumpWithIndirectlyReferencedMemory: walks every
 // captured thread's stack words and the crashing thread's GPRs and, for
-// each value that lands inside a writable heap mapping, captures a small
-// page-aligned chunk so debuggers can chase pointers held in struct
-// locals at crash time.
+// each value that lands inside a writable heap mapping or read-only
+// file-backed data such as .rodata, captures a small page-aligned chunk
+// so debuggers can chase pointers held in struct locals at crash time.
 //
 // The algorithm + accumulator + dedup live in sentry_minidump_indirect.c.
 // This block is the Linux platform shim: it provides the two callbacks
-// (is_writable_heap, read_memory) and drives the walker for each thread.
+// (is_capturable, read_memory) and drives the walker for each thread.
 
 /**
  * Find the mapping containing addr via binary search over writer->mappings,
@@ -2023,22 +2038,234 @@ find_mapping_for_addr(const minidump_writer_t *writer, uint64_t addr)
     return NULL;
 }
 
+#    define SENTRY_LINUX_MAX_RODATA_RANGES (SENTRY_CRASH_MAX_MAPPINGS * 4)
+
+typedef struct {
+    rodata_range_t *items;
+    size_t count;
+    size_t capacity;
+} rodata_ranges_t;
+
 static bool
-linux_indirect_is_writable_heap(void *ctx, uint64_t addr)
+rodata_ranges_add(rodata_ranges_t *ranges, uint64_t start, uint64_t end)
+{
+    if (start >= end) {
+        return true;
+    }
+    if (ranges->count == ranges->capacity) {
+        if (ranges->capacity >= SENTRY_LINUX_MAX_RODATA_RANGES) {
+            return false;
+        }
+        size_t capacity = ranges->capacity ? ranges->capacity * 2 : 64;
+        if (capacity > SENTRY_LINUX_MAX_RODATA_RANGES) {
+            capacity = SENTRY_LINUX_MAX_RODATA_RANGES;
+        }
+        rodata_range_t *grown
+            = sentry_malloc(capacity * sizeof(rodata_range_t));
+        if (!grown) {
+            return false;
+        }
+        if (ranges->items) {
+            memcpy(
+                grown, ranges->items, ranges->count * sizeof(rodata_range_t));
+            sentry_free(ranges->items);
+        }
+        ranges->items = grown;
+        ranges->capacity = capacity;
+    }
+    ranges->items[ranges->count].start = start;
+    ranges->items[ranges->count].end = end;
+    ranges->count++;
+    return true;
+}
+
+static bool
+add_mapping_rodata_ranges(
+    const memory_mapping_t *mapping, rodata_ranges_t *ranges)
+{
+    int fd = sentry__elf_open(mapping->name);
+    if (fd < 0) {
+        return true;
+    }
+
+    struct stat st;
+    ElfW(Ehdr) ehdr;
+    if (fstat(fd, &st) != 0 || st.st_size < 0) {
+        close(fd);
+        return true;
+    }
+
+    uint64_t file_size = (uint64_t)st.st_size;
+    uint64_t elf_offset = mapping->elf_offset;
+    if (elf_offset > file_size || (uint64_t)(off_t)elf_offset != elf_offset
+        || pread(fd, &ehdr, sizeof(ehdr), (off_t)elf_offset)
+            != (ssize_t)sizeof(ehdr)
+        || memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0
+        || !sentry__elf_has_shdr_size(ehdr.e_ident, ehdr.e_shentsize)
+        || ehdr.e_shoff == 0 || ehdr.e_shnum == 0
+        || ehdr.e_shoff > file_size - elf_offset) {
+        close(fd);
+        return true;
+    }
+
+    uint64_t shoff = elf_offset + ehdr.e_shoff;
+    size_t shdr_size = (size_t)ehdr.e_shentsize * ehdr.e_shnum;
+    if (shdr_size > SENTRY_ELF_MAX_METADATA_SECTION_SIZE
+        || shdr_size > file_size - shoff || (uint64_t)(off_t)shoff != shoff) {
+        close(fd);
+        return true;
+    }
+
+    ElfW(Shdr) *sections = sentry_malloc(shdr_size);
+    if (!sections) {
+        close(fd);
+        return true;
+    }
+
+    bool ok = true;
+    if (pread(fd, sections, shdr_size, (off_t)shoff) == (ssize_t)shdr_size
+        && mapping->end >= mapping->start && mapping->offset >= elf_offset
+        && mapping->offset < file_size) {
+        uint64_t map_size = mapping->end - mapping->start;
+        uint64_t map_end;
+        if (map_size > UINT64_MAX - mapping->offset) {
+            goto done;
+        }
+        map_end = mapping->offset + map_size;
+        if (map_end > file_size) {
+            map_end = file_size;
+        }
+        for (size_t i = 0; i < ehdr.e_shnum; i++) {
+            const ElfW(Shdr) *sh = &sections[i];
+            if ((sh->sh_flags & SHF_ALLOC) == 0
+                || (sh->sh_flags & SHF_EXECINSTR) != 0
+                || sh->sh_type == SHT_NOBITS
+                || sh->sh_offset > file_size - elf_offset
+                || sh->sh_size > file_size - elf_offset - sh->sh_offset) {
+                continue;
+            }
+            uint64_t section_start = elf_offset + sh->sh_offset;
+            uint64_t section_end = section_start + sh->sh_size;
+            if (section_end <= mapping->offset || section_start >= map_end) {
+                continue;
+            }
+            uint64_t start = section_start > mapping->offset ? section_start
+                                                             : mapping->offset;
+            uint64_t end = section_end < map_end ? section_end : map_end;
+            uint64_t va_start = mapping->start + (start - mapping->offset);
+            uint64_t va_end = mapping->start + (end - mapping->offset);
+            if (!rodata_ranges_add(ranges, va_start, va_end)) {
+                ok = false;
+                break;
+            }
+        }
+    }
+done:
+    sentry_free(sections);
+    close(fd);
+    return ok;
+}
+
+static int
+compare_rodata_ranges(const void *a, const void *b)
+{
+    const rodata_range_t *ra = (const rodata_range_t *)a;
+    const rodata_range_t *rb = (const rodata_range_t *)b;
+    if (ra->start < rb->start) {
+        return -1;
+    }
+    if (ra->start > rb->start) {
+        return 1;
+    }
+    if (ra->end < rb->end) {
+        return -1;
+    }
+    if (ra->end > rb->end) {
+        return 1;
+    }
+    return 0;
+}
+
+static void
+collect_rodata_ranges(minidump_writer_t *writer)
+{
+    rodata_ranges_t ranges = { 0 };
+    for (size_t i = 0; i < writer->mapping_count; i++) {
+        const memory_mapping_t *m = &writer->mappings[i];
+        if (m->permissions[0] != 'r' || m->permissions[1] == 'w'
+            || m->permissions[2] != 'x' || m->name[0] != '/') {
+            continue;
+        }
+        if (!add_mapping_rodata_ranges(m, &ranges)) {
+            sentry_free(ranges.items);
+            return;
+        }
+    }
+    if (ranges.count == 0) {
+        sentry_free(ranges.items);
+        return;
+    }
+
+    qsort(ranges.items, ranges.count, sizeof(ranges.items[0]),
+        compare_rodata_ranges);
+    size_t merged = 0;
+    for (size_t i = 0; i < ranges.count; i++) {
+        if (merged > 0
+            && ranges.items[i].start <= ranges.items[merged - 1].end) {
+            if (ranges.items[i].end > ranges.items[merged - 1].end) {
+                ranges.items[merged - 1].end = ranges.items[i].end;
+            }
+        } else {
+            ranges.items[merged++] = ranges.items[i];
+        }
+    }
+    writer->rodata = ranges.items;
+    writer->rodata_count = merged;
+}
+
+static bool
+is_rodata_range(const minidump_writer_t *writer, uint64_t addr)
+{
+    size_t lo = 0;
+    size_t hi = writer->rodata_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const rodata_range_t *range = &writer->rodata[mid];
+        if (addr < range->start) {
+            hi = mid;
+        } else if (addr >= range->end) {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+linux_indirect_is_capturable(void *ctx, uint64_t addr)
 {
     const minidump_writer_t *writer = (const minidump_writer_t *)ctx;
     const memory_mapping_t *m = find_mapping_for_addr(writer, addr);
     if (!m) {
         return false;
     }
-    // Must be readable+writable, not executable. This admits [heap] and
-    // anonymous rw-p mappings (typical heap allocators); rejects code
-    // pages, rwx JIT pages (rare and risky), and read-only data segments.
-    if (m->permissions[0] != 'r' || m->permissions[1] != 'w') {
+    // Must be readable. This admits [heap], anonymous rw-p mappings (typical
+    // heap allocators), file-backed r--p mappings such as .rodata, and
+    // non-executable sections of file-backed executable mappings when the
+    // linker merges .rodata into the text segment. It rejects executable
+    // pages and rwx JIT mappings.
+    if (m->permissions[0] != 'r') {
         return false;
     }
     if (m->permissions[2] == 'x') {
-        return false;
+        if (m->permissions[1] == 'w' || m->name[0] != '/') {
+            return false;
+        }
+        return is_rodata_range(writer, addr);
+    }
+    if (m->permissions[1] != 'w') {
+        return m->name[0] == '/';
     }
     // Reject kernel-private/special regions: [stack...], [vdso], [vvar],
     // [vsyscall]. Stacks are already in MemoryListStream via thread_stacks
@@ -2160,11 +2387,12 @@ capture_indirect_memory(
     minidump_writer_t *writer, sentry_indirect_accumulator_t *acc)
 {
     sentry_indirect_ops_t ops = {
-        .is_writable_heap = linux_indirect_is_writable_heap,
+        .is_capturable = linux_indirect_is_capturable,
         .read_memory = linux_indirect_read_memory,
         .ctx = writer,
     };
     minidump_writer_base_t *base = (minidump_writer_base_t *)writer;
+    collect_rodata_ranges(writer);
 
     for (size_t i = 0; i < writer->thread_stack_count; i++) {
         const minidump_memory_descriptor_t *desc = &writer->thread_stacks[i];
@@ -2195,6 +2423,10 @@ capture_indirect_memory(
             break;
         }
     }
+
+    sentry_free(writer->rodata);
+    writer->rodata = NULL;
+    writer->rodata_count = 0;
 }
 
 static ssize_t
@@ -2300,19 +2532,6 @@ write_memory_list_stream(minidump_writer_t *writer, minidump_directory_t *dir)
     uint64_t crash_addr
         = (uint64_t)(uintptr_t)writer->crash_ctx->platform.siginfo.si_addr;
 
-    // SMART mode: scan registers + stack words for pointers into writable
-    // heap mappings and capture a chunk around each. Has to run BEFORE the
-    // memory_list allocation below so we know the final region count. The
-    // bytes are written into the dump file as we go; we only collect the
-    // descriptors here and merge them into the unified list at the end.
-    sentry_indirect_accumulator_t indirect_acc;
-    sentry__indirect_init(&indirect_acc);
-    if (writer->crash_ctx->minidump_mode == SENTRY_MINIDUMP_MODE_SMART) {
-        capture_indirect_memory(writer, &indirect_acc);
-        SENTRY_DEBUGF("indirect memory: captured %zu regions, %zu bytes",
-            indirect_acc.region_count, indirect_acc.total_bytes);
-    }
-
     // Count regions to include based on mode
     size_t region_count = 0;
     for (size_t i = 0; i < writer->mapping_count; i++) {
@@ -2326,8 +2545,8 @@ write_memory_list_stream(minidump_writer_t *writer, minidump_directory_t *dir)
     // (written by the thread-list writer) so we just emit descriptors
     // pointing at the same RVA. This is what lets LLDB resolve memory at
     // stack addresses and walk the FP chain.
-    size_t total_count
-        = region_count + writer->thread_stack_count + indirect_acc.region_count;
+    size_t total_count = region_count + writer->thread_stack_count
+        + SENTRY_INDIRECT_MAX_REGIONS;
 
     // Allocate memory list
     size_t list_size = sizeof(uint32_t)
@@ -2337,22 +2556,11 @@ write_memory_list_stream(minidump_writer_t *writer, minidump_directory_t *dir)
         return -1;
     }
 
-    memory_list->count = total_count;
-
     size_t mem_idx = 0;
     // Replay thread stacks first so they appear in deterministic order. Each
     // descriptor was already validated (size>0, rva!=0) by record_thread_stack.
     for (size_t s = 0; s < writer->thread_stack_count; s++) {
         memory_list->ranges[mem_idx++] = writer->thread_stacks[s];
-    }
-
-    // Append indirectly-referenced regions (heap chunks pointed to by
-    // registers/stack contents). Already deduped + capped by the walker.
-    for (size_t s = 0; s < indirect_acc.region_count; s++) {
-        minidump_memory_descriptor_t *mem = &memory_list->ranges[mem_idx++];
-        mem->start_address = indirect_acc.regions[s].start;
-        mem->memory.rva = indirect_acc.regions[s].rva;
-        mem->memory.size = indirect_acc.regions[s].size;
     }
 
     // Write memory regions
@@ -2414,6 +2622,32 @@ write_memory_list_stream(minidump_writer_t *writer, minidump_directory_t *dir)
 
         sentry_free(region_buffer);
     }
+
+    // SMART mode: scan registers + stack words for pointers into writable
+    // heap mappings and capture a chunk around each. Runs after the regions
+    // above are in the list so that it skips memory the dump already holds.
+    sentry_indirect_accumulator_t indirect_acc;
+    sentry__indirect_init(&indirect_acc);
+    indirect_acc.dumped = memory_list->ranges;
+    indirect_acc.dumped_count = mem_idx;
+    if (writer->crash_ctx->minidump_mode == SENTRY_MINIDUMP_MODE_SMART) {
+        capture_indirect_memory(writer, &indirect_acc);
+        SENTRY_DEBUGF("indirect memory: captured %zu regions, %zu bytes",
+            indirect_acc.region_count, indirect_acc.total_bytes);
+    }
+
+    // Append indirectly-referenced regions (heap chunks pointed to by
+    // registers/stack contents). Already deduped + capped by the walker.
+    for (size_t s = 0; s < indirect_acc.region_count; s++) {
+        minidump_memory_descriptor_t *mem = &memory_list->ranges[mem_idx++];
+        mem->start_address = indirect_acc.regions[s].start;
+        mem->memory.rva = indirect_acc.regions[s].rva;
+        mem->memory.size = indirect_acc.regions[s].size;
+    }
+
+    memory_list->count = mem_idx;
+    list_size
+        = sizeof(uint32_t) + (mem_idx * sizeof(minidump_memory_descriptor_t));
 
     dir->stream_type = MINIDUMP_STREAM_MEMORY_LIST;
     dir->rva = write_data(writer, memory_list, list_size);
