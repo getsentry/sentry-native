@@ -76,7 +76,7 @@ class CMake:
                 test_name, options.get("SENTRY_BACKEND", "native")
             )
             if owner != self.shard:
-                pytest.skip(f"requires {owner} build shard")
+                pytest.skip(f"{owner} shard")
 
         key = ";".join(f"{k}={v}" for k, v in sorted(options.items()))
         if cflags:
