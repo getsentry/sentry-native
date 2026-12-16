@@ -13,18 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: unit 1/4
+          - name: unit 1/2
             pytest_args: tests/test_unit.py
-            pytest_addopts: "--shard-id=0 --num-shards=4"
-          - name: unit 2/4
+            pytest_addopts: "--shard-id=0 --num-shards=2"
+          - name: unit 2/2
             pytest_args: tests/test_unit.py
-            pytest_addopts: "--shard-id=1 --num-shards=4"
-          - name: unit 3/4
-            pytest_args: tests/test_unit.py
-            pytest_addopts: "--shard-id=2 --num-shards=4"
-          - name: unit 4/4
-            pytest_args: tests/test_unit.py
-            pytest_addopts: "--shard-id=3 --num-shards=4"
+            pytest_addopts: "--shard-id=1 --num-shards=2"
           - backend: native
           - backend: crashpad
           - backend: breakpad
