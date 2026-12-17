@@ -3,6 +3,7 @@
 #include "sentry_alloc.h"
 #include "sentry_json.h"
 #include "sentry_logger.h"
+#include "sentry_path.h"
 #include "sentry_string.h"
 #include "sentry_value.h"
 
@@ -296,18 +297,6 @@ value_as_size(sentry_value_t value)
     }
 }
 
-static const char *
-file_name(const char *path)
-{
-    const char *name = path;
-    for (const char *c = path; *c; c++) {
-        if (*c == '/' || *c == '\\') {
-            name = c + 1;
-        }
-    }
-    return name;
-}
-
 // ASCII only, unlike `tolower`, which depends on the locale.
 static char
 ascii_lower(char c)
@@ -329,7 +318,7 @@ equals_ignore_case(const char *a, const char *b)
 static bool
 is_in_app(const char *path, const char *const *includes, size_t count)
 {
-    const char *name = file_name(path);
+    const char *name = sentry__path_filename_from_str(path);
     for (size_t i = 0; i < count; i++) {
         if (includes[i] && includes[i][0]
             && equals_ignore_case(name, includes[i])) {
