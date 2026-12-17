@@ -3491,8 +3491,6 @@ typedef enum {
      * event's stack trace from it and shows it as a flamegraph.
      *
      * Frames in the main executable are marked as in-app, as in the Cocoa SDK.
-     * Sentry's stack trace rules, built-in and the project's own, then decide
-     * in-app for the flamegraph as for the event's stack trace.
      */
     SENTRY_APP_HANG_MODE_FLAMEGRAPH = 1,
 } sentry_app_hang_mode_t;
