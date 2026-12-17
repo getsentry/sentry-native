@@ -800,6 +800,124 @@ run_threads(thread_func_t func)
 void crash_malloc_locked(void (*crash)(void));
 #endif
 
+// ===== SPIKE (throwaway, never merge) =====================================
+// Hangs the calling thread for `ms` in one of several ways, and reports how
+// often the blocking call returned early with EINTR (each sample signals this
+// thread on Linux).
+#if !defined(_WIN32)
+#    include <errno.h>
+#    include <poll.h>
+#    include <sys/wait.h>
+#    include <time.h>
+
+static uint64_t
+spike_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+static pthread_mutex_t g_spike_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int g_spike_pipe[2];
+static unsigned g_spike_hold_ms;
+
+static void *
+spike_holder(void *arg)
+{
+    // Holds the mutex, or delays the pipe write, for the whole hang.
+    const int pipe_mode = arg != NULL;
+    if (!pipe_mode) {
+        pthread_mutex_lock(&g_spike_mutex);
+    }
+    struct timespec ts = { g_spike_hold_ms / 1000,
+        (long)(g_spike_hold_ms % 1000) * 1000000L };
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) { }
+    if (pipe_mode) {
+        (void)!write(g_spike_pipe[1], "x", 1);
+    } else {
+        pthread_mutex_unlock(&g_spike_mutex);
+    }
+    return NULL;
+}
+
+static void
+spike_hang(const char *kind, unsigned ms)
+{
+    const uint64_t start = spike_now_ms();
+    const uint64_t end = start + ms;
+    unsigned long eintr = 0, calls = 0;
+    if (strcmp(kind, "busy") == 0) {
+        volatile uint64_t x = 0;
+        while (spike_now_ms() < end) {
+            for (int i = 0; i < 100000; i++) {
+                x += (uint64_t)i;
+            }
+        }
+    } else if (strcmp(kind, "nanosleep") == 0) {
+        // One long sleep, restarted with the remaining time after EINTR, as a
+        // careful app would. A careless one would just return early.
+        struct timespec req = { ms / 1000, (long)(ms % 1000) * 1000000L }, rem;
+        calls++;
+        while (nanosleep(&req, &rem) == -1 && errno == EINTR) {
+            eintr++;
+            calls++;
+            req = rem;
+        }
+    } else if (strcmp(kind, "poll") == 0) {
+        uint64_t now;
+        while ((now = spike_now_ms()) < end) {
+            calls++;
+            if (poll(NULL, 0, (int)(end - now)) == -1 && errno == EINTR) {
+                eintr++;
+            }
+        }
+    } else if (strcmp(kind, "mutex") == 0 || strcmp(kind, "read") == 0) {
+        const int pipe_mode = kind[0] == 'r';
+        g_spike_hold_ms = ms;
+        if (pipe_mode && pipe(g_spike_pipe) != 0) {
+            return;
+        }
+        pthread_t t;
+        pthread_create(&t, NULL, spike_holder, pipe_mode ? (void *)1 : NULL);
+        if (pipe_mode) {
+            char c;
+            calls++;
+            while (read(g_spike_pipe[0], &c, 1) == -1 && errno == EINTR) {
+                eintr++;
+                calls++;
+            }
+        } else {
+            // Let the holder take the lock first.
+            struct timespec ts = { 0, 20 * 1000000L };
+            nanosleep(&ts, NULL);
+            calls++;
+            pthread_mutex_lock(&g_spike_mutex);
+            pthread_mutex_unlock(&g_spike_mutex);
+        }
+        pthread_join(t, NULL);
+    } else if (strcmp(kind, "vfork") == 0) {
+        // The parent waits uninterruptibly (state D) until the child exits,
+        // like a thread stuck in disk I/O: signals stay pending meanwhile.
+        pid_t pid = vfork();
+        if (pid == 0) {
+            struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+            nanosleep(&ts, NULL);
+            _exit(0);
+        }
+        int status;
+        waitpid(pid, &status, 0);
+    } else {
+        sleep(ms / 1000); // the original fixture: one sleep, no EINTR retry
+        calls++;
+    }
+    fprintf(stderr, "SPIKE hang kind=%s wanted_ms=%u actual_ms=%llu calls=%lu "
+                    "eintr=%lu\n",
+        kind, ms, (unsigned long long)(spike_now_ms() - start), calls, eintr);
+}
+#endif
+// ===== END SPIKE ==========================================================
+
 int
 main(int argc, char **argv)
 {
@@ -1459,7 +1577,15 @@ main(int argc, char **argv)
 
         // Block the monitored thread past the configured timeout so the
         // watchdog samples this hung thread and captures an AppHang event.
-        sleep_s(3);
+#if !defined(_WIN32)
+        const char *spike_kind = getenv("SPIKE_HANG");
+        if (spike_kind && *spike_kind) {
+            const char *spike_ms = getenv("SPIKE_HANG_MS");
+            spike_hang(spike_kind,
+                spike_ms ? (unsigned)strtoul(spike_ms, NULL, 10) : 8000);
+        } else
+#endif
+            sleep_s(3);
 
         printf("app-hang: finishing\n");
         fflush(stdout);
