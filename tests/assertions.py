@@ -217,13 +217,13 @@ def assert_event_meta(
         assert event["sdk"].get("integrations") is None
     else:
         assert event["sdk"]["integrations"] == integrations
-    if event.get("type") == "event":
+    if event.get("type") == "transaction":
+        assert "debug_meta" not in event
+    else:
         assert any(
             "sentry_test_integration" in image["code_file"]
             for image in event["debug_meta"]["images"]
         )
-    elif event.get("type") == "transaction":
-        assert "debug_meta" not in event
 
 
 def assert_debug_meta_images_do_not_overlap(event):
