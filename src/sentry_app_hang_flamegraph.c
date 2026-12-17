@@ -378,7 +378,7 @@ collect_modules(sentry_value_t modules, const char *const *in_app_includes,
             sentry_value_get_by_key(module, "code_file"));
         module_range_t *range = &ranges[count++];
         range->start = start;
-        range->end = start + size;
+        range->end = size > UINT64_MAX - start ? UINT64_MAX : start + size;
         range->value = module;
         range->path = path[0] ? path : NULL;
         range->in_app = range->path
