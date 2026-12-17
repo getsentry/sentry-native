@@ -25,6 +25,7 @@ from . import (
     is_replay_envelope,
     lib_name,
     make_dsn,
+    prepare_env,
     run,
     run_crash,
     stage_replay,
@@ -549,7 +550,9 @@ class StallChild:
             ],
             cwd=tmp_path,
             env=crash_env(
-                dict(os.environ, SENTRY_DSN=dsn, SENTRY_TEST_NATIVE_STALL=mode)
+                prepare_env(
+                    dict(os.environ, SENTRY_DSN=dsn, SENTRY_TEST_NATIVE_STALL=mode)
+                )
             ),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
