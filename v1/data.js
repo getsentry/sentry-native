@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797502714672,
+  "lastUpdate": 1797502766003,
   "repoUrl": "https://github.com/getsentry/sentry-native",
   "entries": {
     "Linux": [
@@ -242542,6 +242542,300 @@ window.BENCHMARK_DATA = {
             "range": "logarithmic",
             "unit": "ms",
             "extra": "Min 0.036ms\nMax 0.036ms\nMean 0.036ms\nMedian 0.036ms\nCPU 0.034ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jpnurmi@gmail.com",
+            "name": "J-P Nurmi",
+            "username": "jpnurmi"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cd974982e587836701f48fbb64e6c97acd855bd2",
+          "message": "feat: device and app memory context (#2378)\n\n* feat: device and app memory context\n\nEvents and crashes of the `inproc` and `native` backends report\n`device.memory_size`, `device.free_memory`, `device.usable_memory` and\n`app.app_memory` on Linux, macOS and Windows, and `native` crashes also\non Android.\n\n* fix: event contexts lost when out of memory\n\n`sentry__get_memory_context()` returns null when it runs out of memory,\nand a merge that fails partway leaves an incomplete copy. The call sites\nreplaced the event's contexts with either one, which dropped contexts\nsuch as `trace`. Replace them only after a successful merge.\n\nRef: https://github.com/getsentry/sentry-native/pull/2378#discussion_r4800644588\n\n* test: usable memory on Android from a macOS host\n\n`assert_memory_context()` expected `usable_memory` whenever the tests\nran on macOS, but Android targets never report it. Android API 35 runs\non a macOS host in CI and failed with `KeyError: 'usable_memory'`.\n\nRef: https://github.com/getsentry/sentry-native/pull/2378#discussion_r4800645103\n\n* test: platform device context with memory\n\n`test_platform_integration` compared the whole `device` context against\nthe keys the platform integration sets, but the context now also holds\n`memory_size` and `free_memory`. Check only the integration's keys.\n\nRef: https://github.com/getsentry/sentry-native/actions/runs/47344643359/job/145081506091\n\n* fix: free memory missing before Linux 3.14\n\n`/proc/meminfo` has `MemAvailable` only since Linux 3.14, so\n`free_memory` was missing on older kernels. The Android API 21 emulator\nfailed with `KeyError: 'free_memory'`. Fall back to `MemFree`.\n\nRef: https://github.com/getsentry/sentry-native/actions/runs/47344643359/job/145081506484\n\n* ref: app memory context first\n\nThe memory contexts are the merge target, so their order sets the order\nof the event's contexts. Writing `app` before `device` lists them\nalphabetically.\n\n* fix: macOS free memory excludes file cache\n\n`free_memory` counted only unused pages, like sentry-cocoa, which leaves\nout the file cache that macOS reclaims on demand. Report physical memory\nminus app, wired and compressed memory instead, as Activity Monitor\ndoes and as Linux and Windows already do.\n\n* fix: zero memory values dropped\n\n`set_memory_value()` treated 0 as unknown, so a real zero, such as\n`MemAvailable: 0` under memory pressure, was left out or replaced by\n`MemFree`. Each platform now sets the values it reads straight into the\ncontexts, and values it cannot read stay out of the event.\n\nRef: https://github.com/getsentry/sentry-native/pull/2378#discussion_r4801434670\nRef: https://github.com/getsentry/sentry-native/pull/2378#discussion_r4801434686\n\n* fix: respect event-provided memory values\n\nThe memory context was the merge target, so its values replaced the\n`device` and `app` memory values an event already had, for example\nfrom a downstream SDK. Merge it into the event's contexts instead, so\nexisting values take precedence.\n\n* clean up\n\n* enable unit tests for consoles\n\n* share os and memory context setup across backends\n\n* share default context collection across scope and events\n\n* android: populate default event contexts\n\nRemove Android-specific skips around `sentry__event_ensure_contexts()` so\nnormal and in-process crash events use the shared defaults builder while\nAndroid-owned device fields remain excluded there.\n\n* fix(inproc): sample contexts before crash processing\n\nSample process memory immediately after creating the crash event, before\nunwinding and module discovery.\n\n* fix: preserve scoped values while adding event memory\n\nSample memory before event preparation, then merge missing memory fields\nafter scope application. Apply the same ordering to captured minidumps\nand assert that their event carries memory context.\n\n* test(platform): stop overriding detected architecture\n\nLet the SDK device builder provide `arch`; keep the fixture focused on\nplatform-specific name and model fields.\n\n* fix(native): sample contexts before crash processing\n\nSample process memory immediately after creating the crash event, before\nexception construction and module discovery.\n\n* fix(native): defer crash contexts without callbacks\n\nOnly populate crash contexts in the crashing process when `on_crash` or\n`before_send` receives the event. Otherwise, the daemon enriches the\nreport after the crash path completes.\n\n* fix: use shared contexts for normal events\n\nUse `sentry__event_ensure_contexts()` for regular captures and captured\nminidumps so SDK defaults keep precedence over scope-provided values.\n\n* fix(native): defer module lookup without callbacks\n\nOnly populate cached modules in the crashing process when `on_crash` or\n`before_send` receives the event. The daemon supplies `debug_meta.images`\nfor the final native report.\n\n* fix wine\n\n* keep event contexts mutable\n\nReturn mutable OS and Wine context values from `sentry_os.c`. The global\nscope still freezes its cached contexts, while event-owned copies can be\nrecursively merged with later scope contexts such as `trace`.\n\n* test(crashpad): limit memory assertion to first-chance crashes\n\nDo not require crash-time memory context on uploads that bypass\nCrashpad's first-chance handler, including WER and post-shutdown paths.\n\n* Revert \"fix(native): defer module lookup without callbacks\"\n\nThis reverts commit 43086feb92464ad65dc5afef554ab26b822874ca.\n\nEarly Android native crashes can reach the daemon before it can capture\nmodules from `/proc`. The crashing process must keep populating\n`debug_meta.images` from the module cache for that fallback.\n\n* ref(os): Leave the Xbox memory context to the downstream SDK\n\nXbox builds are Windows builds, so they picked up the Windows\nimplementation of sentry__get_memory_context(). That left the downstream\nSDK no way to report the memory the console grants a title without\nrenaming the symbol at build time.\n\nExclude Xbox the same way as the other consoles, so that the downstream\nSDK defines the function. Desktop GDK builds keep the Windows\nimplementation.\n\nRefs #2378\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* drop usable_memory on mac\n\n* test(os): Accept usable_memory from downstream console SDKs\n\nThe downstream console SDKs report the memory available to the app as\ndevice.usable_memory and leave device.memory_size unset, because that\nbudget is not the physical memory of the console. The memory_context\nunit test runs on those targets too and required memory_size.\n\nCheck usable_memory there, with the same platform condition that\nleaves sentry__get_memory_context() to the downstream SDK.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* fix(android): omit device memory from outbox events\n\nThe Android SDK adds its device context only if none exists.\n`sentry__get_memory_context()` added device memory to pid 0 events\nthat go through the outbox, making the SDK drop its own device and OS\ncontexts. Skip device memory on Android when sampling the current\nprocess. The crash daemon passes the crashed pid and keeps it.\n\nRef: https://github.com/getsentry/sentry-native/pull/2378#discussion_r4947295912\n\n---------\n\nCo-authored-by: JoshuaMoelans <60878493+JoshuaMoelans@users.noreply.github.com>\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T11:04:02+01:00",
+          "tree_id": "5b9612d9a13df1bd073f9632c486e48d9c72837c",
+          "url": "https://github.com/getsentry/sentry-native/commit/cd974982e587836701f48fbb64e6c97acd855bd2"
+        },
+        "date": 1797502707342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "SDK init (inproc)",
+            "value": 5.823791000011624,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 5.222ms\nMax 24.894ms\nMean 9.998ms\nStdDev 8.448ms\nMedian 5.824ms\nCPU 4.877ms"
+          },
+          {
+            "name": "SDK init (breakpad)",
+            "value": 6.903416999989531,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 4.530ms\nMax 17.241ms\nMean 8.607ms\nStdDev 4.962ms\nMedian 6.903ms\nCPU 5.853ms"
+          },
+          {
+            "name": "SDK init (crashpad)",
+            "value": 49.053165999964676,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 21.038ms\nMax 61.618ms\nMean 47.055ms\nStdDev 16.352ms\nMedian 49.053ms\nCPU 12.495ms"
+          },
+          {
+            "name": "SDK init (native)",
+            "value": 30.548792000047342,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 26.282ms\nMax 32.908ms\nMean 30.058ms\nStdDev 2.738ms\nMedian 30.549ms\nCPU 10.875ms"
+          },
+          {
+            "name": "Backend startup (inproc)",
+            "value": 0.08937499995909093,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.072ms\nMax 0.302ms\nMean 0.131ms\nStdDev 0.097ms\nMedian 0.089ms\nCPU 0.058ms"
+          },
+          {
+            "name": "Backend startup (breakpad)",
+            "value": 0.3563750000239452,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.284ms\nMax 0.446ms\nMean 0.358ms\nStdDev 0.069ms\nMedian 0.356ms\nCPU 0.358ms"
+          },
+          {
+            "name": "Backend startup (crashpad)",
+            "value": 10.901042000000416,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 7.444ms\nMax 15.662ms\nMean 10.862ms\nStdDev 3.343ms\nMedian 10.901ms\nCPU 1.300ms"
+          },
+          {
+            "name": "Backend startup (native)",
+            "value": 7.323708000001261,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 6.486ms\nMax 7.510ms\nMean 7.096ms\nStdDev 0.441ms\nMedian 7.324ms\nCPU 0.926ms"
+          },
+          {
+            "name": "Tags (inproc)",
+            "value": 0.0031458749999728752,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.003ms\nMax 0.003ms\nMean 0.003ms\nMedian 0.003ms\nCPU 0.003ms"
+          },
+          {
+            "name": "Tags (breakpad)",
+            "value": 0.003024374999995416,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.003ms\nMax 0.003ms\nMean 0.003ms\nMedian 0.003ms\nCPU 0.003ms"
+          },
+          {
+            "name": "Tags (crashpad)",
+            "value": 0.17689437500007443,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.177ms\nMax 0.177ms\nMean 0.177ms\nMedian 0.177ms\nCPU 0.157ms"
+          },
+          {
+            "name": "Tags (native)",
+            "value": 0.014005708000013328,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.014ms\nMax 0.014ms\nMean 0.014ms\nMedian 0.014ms\nCPU 0.008ms"
+          },
+          {
+            "name": "Breadcrumbs (inproc)",
+            "value": 0.001173708000010265,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.001ms\nMax 0.001ms\nMean 0.001ms\nMedian 0.001ms\nCPU 0.001ms"
+          },
+          {
+            "name": "Breadcrumbs (breakpad)",
+            "value": 0.00183791699998892,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.002ms\nMax 0.002ms\nMean 0.002ms\nMedian 0.002ms\nCPU 0.002ms"
+          },
+          {
+            "name": "Breadcrumbs (crashpad)",
+            "value": 0.08911883399991893,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.089ms\nMax 0.089ms\nMean 0.089ms\nMedian 0.089ms\nCPU 0.057ms"
+          },
+          {
+            "name": "Breadcrumbs (native)",
+            "value": 0.003739125000038257,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.004ms\nMax 0.004ms\nMean 0.004ms\nMedian 0.004ms\nCPU 0.003ms"
+          },
+          {
+            "name": "Logs (1 thread)",
+            "value": 0.006871093749083457,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.007ms\nMax 0.007ms\nMean 0.007ms\nMedian 0.007ms\nCPU 0.007ms"
+          },
+          {
+            "name": "Logs (8 threads)",
+            "value": 0.043628582031107754,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.044ms\nMax 0.044ms\nMean 0.044ms\nMedian 0.044ms\nCPU 0.021ms"
+          },
+          {
+            "name": "Logs (16 threads)",
+            "value": 0.008951580078520038,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.009ms\nMax 0.009ms\nMean 0.009ms\nMedian 0.009ms\nCPU 0.009ms"
+          },
+          {
+            "name": "Logs (32 threads)",
+            "value": 0.015727418945288285,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.016ms\nMax 0.016ms\nMean 0.016ms\nMedian 0.016ms\nCPU 0.009ms"
+          },
+          {
+            "name": "Metrics (1 thread)",
+            "value": 0.005597656247857685,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.006ms\nMax 0.006ms\nMean 0.006ms\nMedian 0.006ms\nCPU 0.006ms"
+          },
+          {
+            "name": "Metrics (8 threads)",
+            "value": 0.029530109374675817,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.030ms\nMax 0.030ms\nMean 0.030ms\nMedian 0.030ms\nCPU 0.013ms"
+          },
+          {
+            "name": "Metrics (16 threads)",
+            "value": 0.037769449218849616,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.038ms\nMax 0.038ms\nMean 0.038ms\nMedian 0.038ms\nCPU 0.014ms"
+          },
+          {
+            "name": "Metrics (32 threads)",
+            "value": 0.07409012792991554,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.074ms\nMax 0.074ms\nMean 0.074ms\nMedian 0.074ms\nCPU 0.013ms"
+          },
+          {
+            "name": "Library size (inproc)",
+            "value": 476160,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 476160b"
+          },
+          {
+            "name": "Library size (breakpad)",
+            "value": 560528,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 560528b"
+          },
+          {
+            "name": "Library size (crashpad)",
+            "value": 892800,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 892800b"
+          },
+          {
+            "name": "Library size (native)",
+            "value": 512656,
+            "range": "linear",
+            "unit": "bytes",
+            "extra": "Size 512656b"
+          },
+          {
+            "name": "Stack usage (inproc)",
+            "value": 9096,
+            "unit": "bytes",
+            "extra": "Peak 9096b, Segments 2"
+          },
+          {
+            "name": "Stack usage (breakpad)",
+            "value": 7992,
+            "unit": "bytes",
+            "extra": "Peak 7992b, Segments 1"
+          },
+          {
+            "name": "Stack usage (native)",
+            "value": 8296,
+            "unit": "bytes",
+            "extra": "Peak 8296b, Segments 1"
+          },
+          {
+            "name": "Contexts (inproc)",
+            "value": 0.0032057500000064465,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.003ms\nMax 0.003ms\nMean 0.003ms\nMedian 0.003ms\nCPU 0.003ms"
+          },
+          {
+            "name": "Contexts (breakpad)",
+            "value": 0.0032804590000523604,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.003ms\nMax 0.003ms\nMean 0.003ms\nMedian 0.003ms\nCPU 0.003ms"
+          },
+          {
+            "name": "Contexts (crashpad)",
+            "value": 0.36524729200004913,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.365ms\nMax 0.365ms\nMean 0.365ms\nMedian 0.365ms\nCPU 0.290ms"
+          },
+          {
+            "name": "Contexts (native)",
+            "value": 0.005632083000023158,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.006ms\nMax 0.006ms\nMean 0.006ms\nMedian 0.006ms\nCPU 0.005ms"
+          },
+          {
+            "name": "Scope apply (event, 10 frames)",
+            "value": 0.016548951999538986,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.017ms\nMax 0.017ms\nMean 0.017ms\nMedian 0.017ms\nCPU 0.017ms"
+          },
+          {
+            "name": "Scope apply (event, 256 frames)",
+            "value": 0.027600927001344644,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.028ms\nMax 0.028ms\nMean 0.028ms\nMedian 0.028ms\nCPU 0.027ms"
+          },
+          {
+            "name": "Scope apply (transaction, 100 spans)",
+            "value": 0.0341633769977534,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.034ms\nMax 0.034ms\nMean 0.034ms\nMedian 0.034ms\nCPU 0.031ms"
+          },
+          {
+            "name": "Scope apply (transaction, 1000 spans)",
+            "value": 0.02327533800200854,
+            "range": "logarithmic",
+            "unit": "ms",
+            "extra": "Min 0.023ms\nMax 0.023ms\nMean 0.023ms\nMedian 0.023ms\nCPU 0.023ms"
           }
         ]
       }
