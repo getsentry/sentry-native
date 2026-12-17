@@ -1,0 +1,344 @@
+name: Run tests
+description: Run Sentry Native tests
+
+runs:
+  using: composite
+  steps:
+    - name: Annotate build errors
+      shell: bash
+      run: echo "::add-matcher::.github/problem-matchers.json"
+
+    - name: Debug runner architecture
+      if: ${{ runner.os == 'macOS' }}
+      shell: bash
+      run: |
+        echo "Runner arch: $(uname -m)"
+
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ !env['SYSTEM_PYTHON'] && '3.12' || '' }}
+        cache: "pip"
+
+    - name: Check Linux CC/CXX
+      if: ${{ runner.os == 'Linux' && !env['ANDROID_API'] &&!env['CONTAINER'] }}
+      shell: bash
+      run: |
+        [ -n "$CC" ] && [ -n "$CXX" ] || { echo "Ubuntu runner configurations require toolchain selection via CC and CXX" >&2; exit 1; }
+
+    - name: Installing Linux Dependencies
+      if: ${{ runner.os == 'Linux' && !env['TEST_X86'] && !env['TEST_ARM32'] && !env['TEST_RISCV'] && !env['ANDROID_API'] && !env['CONTAINER'] }}
+      shell: bash
+      run: |
+        sudo apt update
+        # Install common dependencies
+        sudo apt install cmake llvm valgrind zlib1g-dev libcurl4-openssl-dev
+        # For GCC, install both gcc-X and g++-X. For Clang, only install clang-X (includes C++ compiler)
+        if [[ "$CC" == gcc-* ]]; then
+          sudo apt install "${CC}" "${CXX}"
+        elif [[ "$CC" == clang-* ]]; then
+          sudo apt install "${CC}"
+          if [[ "$RUN_ANALYZER" == *llvm-cov* ]]; then
+            llvm_version="${CC#clang-}"
+            sudo apt install "llvm-${llvm_version}"
+            echo "LLVM_PROFDATA=llvm-profdata-${llvm_version}" >> "$GITHUB_ENV"
+            echo "LLVM_COV=llvm-cov-${llvm_version}" >> "$GITHUB_ENV"
+          fi
+        else
+          echo "Unknown CC: $CC" >&2
+          exit 1
+        fi
+
+    - name: Installing Wine Dependencies
+      if: ${{ env['TEST_WINE'] }}
+      shell: bash
+      run: |
+        sudo install -d -m 0755 /etc/apt/keyrings
+        sudo curl -fsSL -o /etc/apt/keyrings/winehq-archive.asc https://dl.winehq.org/wine-builds/winehq.key
+        sudo curl -fsSL -o /etc/apt/sources.list.d/winehq-resolute.sources https://dl.winehq.org/wine-builds/ubuntu/dists/resolute/winehq-resolute.sources
+        sudo sed -i 's|winehq-archive\.key|winehq-archive.asc|' /etc/apt/sources.list.d/winehq-resolute.sources
+        sudo apt-get update
+        sudo apt-get install --install-recommends winehq-stable mingw-w64 lld
+        wine --version
+
+    - name: Installing kcov dependencies
+      if: ${{ contains(env['RUN_ANALYZER'], 'kcov') }}
+      shell: bash
+      run: |
+        # Install kcov from source
+        sudo apt-get install binutils-dev libssl-dev libelf-dev libstdc++-14-dev libdw-dev libiberty-dev
+        git clone https://github.com/SimonKagstrom/kcov.git
+        cd kcov
+        # pin to a known good version with the coveralls git integration, performance bottlenecks,
+        # and signal exit code handling fixed
+        git checkout f65e1145b7f1c42872f37d03edcc29264fccf26a
+        mkdir build
+        cd build
+        cmake ..
+        make
+        sudo make install
+
+    - name: Installing Linux 32-bit Dependencies
+      if: ${{ runner.os == 'Linux' && env['TEST_X86'] && !env['ANDROID_API'] &&!env['CONTAINER'] }}
+      shell: bash
+      run: |
+        sudo dpkg --add-architecture i386
+        sudo apt update
+        sudo apt install cmake "${CC}-multilib" "${CXX}-multilib" zlib1g-dev:i386 libssl-dev:i386 libcurl4-openssl-dev:i386 liblzma-dev:i386
+        echo "PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> "$GITHUB_ENV"
+
+    - name: Installing Linux arm32 Dependencies
+      if: ${{ runner.os == 'Linux' && env['TEST_ARM32'] && !env['CONTAINER'] }}
+      shell: bash
+      run: |
+        sudo dpkg --add-architecture armhf
+        sudo apt update
+        sudo apt install -y \
+          cmake \
+          gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+          zlib1g-dev:armhf \
+          libssl-dev:armhf \
+          libcurl4-openssl-dev:armhf \
+          liblzma-dev:armhf \
+          libstdc++6:armhf
+
+    - name: Installing Linux RISC-V Dependencies
+      if: ${{ runner.os == 'Linux' && env['TEST_RISCV'] && !env['CONTAINER'] }}
+      shell: bash
+      run: |
+        sudo dpkg --add-architecture riscv64
+        sudo apt-get update
+        # pin multiarch libgcc/libstdc++ to the riscv64 versions
+        arch="${CC%%-*}"
+        version="$(apt-cache policy "libstdc++6:$arch" | sed -n 's/^  Candidate: //p')"
+        sudo apt-get install -y --allow-downgrades \
+          gcc-${version%%.*}-base{,:$arch}=$version \
+          libgcc-s1{,:$arch}=$version \
+          libstdc++6{,:$arch}=$version
+        sudo apt-get install -y \
+          cmake \
+          gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
+          zlib1g-dev:riscv64 libssl-dev:riscv64 \
+          libcurl4-openssl-dev:riscv64 liblzma-dev:riscv64 \
+          libstdc++6:riscv64
+        echo "PKG_CONFIG_LIBDIR=/usr/lib/riscv64-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> "$GITHUB_ENV"
+
+    - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      if: ${{ runner.os == 'Linux' && env['TEST_QEMU'] && !env['CONTAINER'] }}
+      with:
+        # `all` installs QEMU only for what the host cannot run natively,
+        # so arm32 still runs natively on hosts with AArch32
+        platforms: ${{ env['TEST_ARM32'] && 'all' || 'riscv64' }}
+
+    - name: Installing Alpine Linux Dependencies
+      if: ${{ contains(env['CONTAINER'], 'alpine') }}
+      shell: bash
+      run: |
+        apk update
+        apk add curl-dev libunwind-dev xz-dev
+    # install manually until available by default (also for future .NET updates)
+    - name: Install .NET 10 SDK for ARM64 runners
+      if: ${{ runner.os == 'Linux' && runner.arch == 'ARM64' && !env['CONTAINER'] }}
+      shell: bash
+      run: |
+        wget https://dot.net/v1/dotnet-install.sh -O dotnet-install.sh
+        chmod +x dotnet-install.sh
+        ./dotnet-install.sh --channel 10.0 --install-dir $HOME/.dotnet
+        echo "$HOME/.dotnet" >> $GITHUB_PATH
+        echo "DOTNET_ROOT=$HOME/.dotnet" >> $GITHUB_ENV
+
+    - name: Expose llvm@15 PATH for Mac
+      if: ${{ runner.os == 'macOS' }}
+      shell: bash
+      run: echo $(brew --prefix llvm@15)/bin >> $GITHUB_PATH
+
+    - name: Expose llvm@18 PATH for Mac
+      if: ${{ runner.os == 'macOS' && env['MATRIX_OS'] == 'macos-15-intel' && env['RUN_ANALYZER'] == 'asan,llvm-cov' }}
+      shell: bash
+      run: echo $(brew --prefix llvm@18)/bin >> $GITHUB_PATH
+
+    - name: Set macOS SDKROOT
+      if: ${{ runner.os == 'macOS' }}
+      shell: bash
+      run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+
+    - name: Set VS LLVM tools for ClangCL
+      if: ${{ runner.os == 'Windows' && env['VS_GENERATOR_TOOLSET'] == 'ClangCL' && contains(env['RUN_ANALYZER'], 'llvm-cov') }}
+      shell: powershell
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        $llvm = Join-Path $vs "VC\Tools\Llvm\x64\bin"
+        "LLVM_PROFDATA=$llvm\llvm-profdata.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "LLVM_COV=$llvm\llvm-cov.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+    - name: Remove Strawberry Perl from PATH
+      if: ${{ runner.os == 'Windows' }}
+      shell: powershell
+      run: |
+        $strawberryBins = @(
+          'C:\Strawberry\c\bin',
+          'C:\Strawberry\perl\site\bin',
+          'C:\Strawberry\perl\bin'
+        )
+
+        $cleanedPaths   = $env:Path -split ';' | Where-Object { $_ -and ($strawberryBins -notcontains $_) }
+        $newPath = ($cleanedPaths -join ';')
+
+        "PATH=$newPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+    - name: Set up MSVC environment for Ninja
+      if: ${{ runner.os == 'Windows' && env['USE_SCCACHE'] }}
+      shell: cmd
+      run: |
+        for /f "tokens=*" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do set "VS_PATH=%%i"
+        call "%VS_PATH%\VC\Auxiliary\Build\vcvarsall.bat" x64
+        set >> %GITHUB_ENV%
+
+    - name: Installing LLVM-MINGW Dependencies
+      if: ${{ runner.os == 'Windows' && env['TEST_MINGW'] }}
+      shell: powershell
+      env:
+        MINGW_PKG_PREFIX: ${{ env.MINGW_PKG_PREFIX }}
+        MINGW_ASM_MASM_COMPILER: ${{ env.MINGW_ASM_MASM_COMPILER }}
+        MINGW_ASM_MASM_FLAGS: ${{ env.MINGW_ASM_MASM_FLAGS }}
+      run: . "scripts\install-llvm-mingw.ps1"
+
+    - name: Set up zlib for Windows
+      if: ${{ runner.os == 'Windows' }}
+      shell: powershell
+      run: . "scripts\install-zlib.ps1"
+
+    - name: Setup sccache
+      if: ${{ env['USE_SCCACHE'] }}
+      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+    - name: Setup Java Version
+      if: ${{ env['ANDROID_API'] }}
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: "temurin"
+        java-version: "17"
+
+    - name: Setup Gradle
+      if: ${{ env['ANDROID_API'] }}
+      uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # pin@v6.5.0
+
+    - name: Setup .NET for Android
+      if: ${{ env['ANDROID_API'] }}
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v5
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Install .NET Android workload
+      if: ${{ env['ANDROID_API'] }}
+      working-directory: tests/fixtures/dotnet_signal
+      shell: bash
+      run: dotnet workload restore test_dotnet.csproj
+
+    - name: Enable KVM group perms
+      if: ${{ runner.os == 'Linux' && env['ANDROID_API'] }}
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+
+    - name: Add sentry.native.test hostname
+      if: ${{ runner.os == 'Windows' }}
+      # The path is usually C:\Windows\System32\drivers\etc\hosts
+      run: |
+        Add-Content -Path $env:SystemRoot\System32\drivers\etc\hosts -Value "127.0.0.1 sentry.native.test"
+      shell: powershell
+
+    - name: Print hosts file
+      if: ${{ runner.os == 'Windows' }}
+      run: type $env:SystemRoot\System32\drivers\etc\hosts
+      shell: powershell
+
+    - name: Add sentry.native.test hostname
+      if: ${{ runner.os == 'macOS' || runner.os == 'Linux' }}
+      run: |
+        echo "127.0.0.1   sentry.native.test" | sudo tee -a /etc/hosts
+        # remove "::1 localhost ..." to avoid conflicts with proxy tests (musl)
+        sed '/^::1/d' /etc/hosts | sudo tee /etc/hosts
+        cat /etc/hosts
+      shell: bash
+
+    - name: Test (Android)
+      if: ${{ env['ANDROID_API'] }}
+      id: android-test
+      continue-on-error: true
+      uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      # keep in sync with Retry emulator (Android): composite action manifests do not support YAML anchors
+      with:
+        api-level: ${{ env.ANDROID_API }}
+        ndk: ${{ env.ANDROID_NDK }}
+        arch: ${{ env.ANDROID_ARCH }}
+        target: default
+        emulator-boot-timeout: 1200
+        script: |
+          echo "ANDROID_BOOTED=true" >> "$GITHUB_ENV"
+          # Sync emulator clock with host to avoid timestamp assertion failures
+          adb shell cmd alarm set-time $(date +%s000) || adb shell su root date $(date -u +%m%d%H%M%Y.%S)
+          scripts/setup-android-sanitizer.sh "$RUN_ANALYZER"
+          pip install --upgrade --requirement tests/requirements.txt
+          pytest --capture=no -vv tests
+          (cd ndk && ./gradlew :sentry-native-ndk:connectedDebugAndroidTest --stacktrace)
+          (cd ndk && ./gradlew :sentry-native-ndk-outproc:connectedDebugAndroidTest --stacktrace)
+
+    - name: Retry emulator (Android)
+      if: ${{ steps.android-test.outcome == 'failure' && env.ANDROID_BOOTED != 'true' }}
+      id: android-retry
+      continue-on-error: true
+      uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      # keep in sync with Test (Android): composite action manifests do not support YAML anchors
+      with:
+        api-level: ${{ env.ANDROID_API }}
+        ndk: ${{ env.ANDROID_NDK }}
+        arch: ${{ env.ANDROID_ARCH }}
+        target: default
+        emulator-boot-timeout: 1200
+        script: |
+          echo "ANDROID_BOOTED=true" >> "$GITHUB_ENV"
+          # Sync emulator clock with host to avoid timestamp assertion failures
+          adb shell cmd alarm set-time $(date +%s000) || adb shell su root date $(date -u +%m%d%H%M%Y.%S)
+          scripts/setup-android-sanitizer.sh "$RUN_ANALYZER"
+          pip install --upgrade --requirement tests/requirements.txt
+          pytest --capture=no -vv tests
+          (cd ndk && ./gradlew :sentry-native-ndk:connectedDebugAndroidTest --stacktrace)
+          (cd ndk && ./gradlew :sentry-native-ndk-outproc:connectedDebugAndroidTest --stacktrace)
+
+    - name: Check Android tests
+      if: ${{ env['ANDROID_API'] }}
+      shell: bash
+      env:
+        TEST_OUTCOME: ${{ steps.android-test.outcome }}
+        RETRY_OUTCOME: ${{ steps.android-retry.outcome }}
+      run: |
+        [ "$TEST_OUTCOME" = success ] || [ "$RETRY_OUTCOME" = success ]
+
+    - name: Configure WER
+      if: ${{ runner.os == 'Windows' }}
+      shell: powershell
+      run: . "scripts\configure-wer.ps1"
+
+    - name: Test
+      if: ${{ !env['ANDROID_API'] }}
+      shell: bash
+      run: |
+        pip install --upgrade --requirement tests/requirements.txt
+        pytest --capture=no -vv --with_wer ${PYTEST_ARGS:-tests}
+
+    - name: Check NDK
+      if: ${{ env['ANDROID_API'] }}
+      working-directory: ndk
+      shell: bash
+      run: make check
+
+    - name: "Upload to codecov.io"
+      if: ${{ contains(env['RUN_ANALYZER'], 'cov') }}
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # pin@v7.1.1
+      with:
+        directory: coverage
+        token: ${{ env.CODECOV_TOKEN }}
+        fail_ci_if_error: false
+        verbose: true

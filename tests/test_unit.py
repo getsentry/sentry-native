@@ -1,7 +1,10 @@
 import os
 import pytest
 from . import run
-from .conditions import has_http, has_native, is_wine
+from .conditions import has_http, has_native, is_wine, test_shard
+
+if test_shard:
+    pytest.skip("unit shard", allow_module_level=True)
 
 
 def _skip_if_unsupported(unittest):

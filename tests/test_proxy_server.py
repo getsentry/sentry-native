@@ -10,6 +10,13 @@ import time
 
 import pytest
 
+from .conditions import test_shard
+
+pytestmark = pytest.mark.skipif(
+    test_shard not in (None, "none"),
+    reason="none shard",
+)
+
 
 class _RequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"

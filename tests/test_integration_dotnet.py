@@ -254,6 +254,7 @@ def test_aot_signals_inproc(cmake):
     if shutil.which("dotnet") is None:
         pytest.skip("dotnet is not installed")
 
+    tmp_path = None
     try:
         # build native client library with inproc and the example for crash dumping
         tmp_path = cmake(
@@ -335,9 +336,10 @@ def test_aot_signals_inproc(cmake):
         assert (database_path / "last_crash").exists()
         assert_run_dir_with_envelope(database_path)
     finally:
-        shutil.rmtree(tmp_path / ".sentry-native", ignore_errors=True)
-        shutil.rmtree(project_fixture_path / "bin", ignore_errors=True)
-        shutil.rmtree(project_fixture_path / "obj", ignore_errors=True)
+        if tmp_path:
+            shutil.rmtree(tmp_path / ".sentry-native", ignore_errors=True)
+            shutil.rmtree(project_fixture_path / "bin", ignore_errors=True)
+            shutil.rmtree(project_fixture_path / "obj", ignore_errors=True)
 
 
 ANDROID_PACKAGE = "io.sentry.ndk.dotnet.signal.test"
