@@ -282,6 +282,10 @@ typedef struct {
     bool wer_integration;
     volatile long wer_done;
     char wer_report_id[SENTRY_WER_REPORT_ID_SIZE];
+
+    // Most recent stowed exception, captured by the WER module
+    HRESULT stowed_result;
+    sentry_crash_capture_t stowed;
 } sentry_crash_platform_windows_t;
 
 typedef struct {
@@ -293,6 +297,28 @@ typedef struct {
 #    ifdef _MSC_VER
 #        pragma warning(pop)
 #    endif
+
+#    ifndef STATUS_STOWED_EXCEPTION
+#        define STATUS_STOWED_EXCEPTION ((DWORD)0xC000027BL)
+#    endif
+#    define STOWED_EXCEPTION_V2_SIGNATURE 0x53453032 // 'SE02'
+#    define STOWED_EXCEPTION_FORM_STACK_TRACE 1
+
+// `STOWED_EXCEPTION_INFORMATION_V2` up to `StackTrace`:
+// https://learn.microsoft.com/en-us/windows/win32/wer/stowed-exception-information-v2
+typedef struct {
+    struct {
+        ULONG Size;
+        ULONG Signature;
+    } Header;
+    HRESULT ResultCode;
+    DWORD ExceptionForm : 2;
+    DWORD ThreadId : 30;
+    PVOID ExceptionAddress;
+    ULONG StackTraceWordSize;
+    ULONG StackTraceWords;
+    PVOID StackTrace;
+} STOWED_EXCEPTION_INFORMATION_V2_9600;
 
 #endif
 
