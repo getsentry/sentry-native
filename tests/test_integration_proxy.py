@@ -24,12 +24,12 @@ pytestmark = pytest.mark.skipif(not has_http, reason="tests need http")
 def _setup_http_proxy_test(
     cmake, httpserver, proxy, proxy_auth=None, listen_host="127.0.0.1"
 ):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "none"})
+
     if proxy:
         proxy_process, port = start_proxy(proxy, proxy_auth, listen_host=listen_host)
     else:
         proxy_process, port = None, None
-
-    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "none"})
 
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver, proxy_host=True))
     if port is not None:

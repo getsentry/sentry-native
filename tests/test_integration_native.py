@@ -2197,8 +2197,8 @@ def test_native_shutdown_during_crash(cmake):
 def test_native_proxy_set_empty(cmake, httpserver):
     proxy_process = None  # store the proxy process to terminate it later
     try:
-        proxy_process, port = start_proxy("http-proxy")
         tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+        proxy_process, port = start_proxy("http-proxy")
         httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data(
             "OK"
         )
@@ -2232,8 +2232,8 @@ def test_native_proxy_set_empty(cmake, httpserver):
 def test_native_proxy_system(cmake, httpserver, proxy_empty):
     proxy_process = None  # store the proxy process to terminate it later
     try:
-        proxy_process, port = start_proxy("http-proxy")
         tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+        proxy_process, port = start_proxy("http-proxy")
         httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data(
             "OK"
         )
