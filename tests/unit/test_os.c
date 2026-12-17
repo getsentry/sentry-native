@@ -490,3 +490,95 @@ SENTRY_TEST(sigaltstack)
     }
 #endif
 }
+
+static void
+check_memory_context(sentry_envelope_t *envelope, void *data)
+{
+    uint64_t *called = data;
+    *called += 1;
+
+    sentry_value_t event = sentry_envelope_get_event(envelope);
+    bool is_transaction = sentry_value_is_null(event);
+    if (is_transaction) {
+        event = sentry_envelope_get_transaction(envelope);
+    }
+    sentry_value_t contexts = sentry_value_get_by_key(event, "contexts");
+    sentry_value_t device = sentry_value_get_by_key(contexts, "device");
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(device, "model")), "x");
+
+    // Downstream console SDKs report the memory available to the app as
+    // `usable_memory` and leave `memory_size` unset.
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)                 \
+    || defined(SENTRY_PLATFORM_XBOX)
+    const char *memory_size_key = "usable_memory";
+#else
+    const char *memory_size_key = "memory_size";
+#endif
+    uint64_t memory_size = sentry_value_as_uint64(
+        sentry_value_get_by_key(device, memory_size_key));
+    uint64_t free_memory = sentry_value_as_uint64(
+        sentry_value_get_by_key(device, "free_memory"));
+    uint64_t app_memory = sentry_value_as_uint64(sentry_value_get_by_key(
+        sentry_value_get_by_key(contexts, "app"), "app_memory"));
+    if (is_transaction) {
+        TEST_CHECK_UINT64_EQUAL(memory_size, 0);
+        TEST_CHECK_UINT64_EQUAL(free_memory, 1);
+        TEST_CHECK_UINT64_EQUAL(app_memory, 0);
+    } else if (*called == 2) {
+        TEST_CHECK_UINT64_EQUAL(free_memory, 2);
+#if defined(SENTRY_PLATFORM_ANDROID)
+        TEST_CHECK_UINT64_EQUAL(memory_size, 0);
+#else
+        TEST_CHECK(memory_size > 0);
+#endif
+        TEST_CHECK(app_memory > 0);
+    } else {
+#if defined(SENTRY_PLATFORM_ANDROID)
+        TEST_CHECK_UINT64_EQUAL(free_memory, 1);
+        TEST_CHECK_UINT64_EQUAL(memory_size, 0);
+#else
+        TEST_CHECK(free_memory > 1);
+        TEST_CHECK(memory_size >= free_memory);
+#endif
+        TEST_CHECK(app_memory > 0);
+    }
+
+    sentry_envelope_free(envelope);
+}
+
+SENTRY_TEST(memory_context)
+{
+    uint64_t called = 0;
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_transport_t *transport = sentry_transport_new(check_memory_context);
+    sentry_transport_set_state(transport, &called);
+    sentry_options_set_transport(options, transport);
+    sentry_options_set_traces_sample_rate(options, 1.0);
+    sentry_init(options);
+
+    sentry_value_t device = sentry_value_new_object();
+    sentry_value_set_by_key(device, "model", sentry_value_new_string("x"));
+    sentry_value_set_by_key(device, "free_memory", sentry_value_new_uint64(1));
+    sentry_set_context("device", device);
+
+    sentry_capture_event(sentry_value_new_event());
+
+    sentry_value_t event = sentry_value_new_event();
+    sentry_value_t contexts = sentry_value_new_object();
+    device = sentry_value_new_object();
+    sentry_value_set_by_key(device, "free_memory", sentry_value_new_uint64(2));
+    sentry_value_set_by_key(contexts, "device", device);
+    sentry_value_set_by_key(event, "contexts", contexts);
+    sentry_capture_event(event);
+
+    sentry_transaction_context_t *tx_ctx
+        = sentry_transaction_context_new("tx", "op");
+    sentry_transaction_t *tx
+        = sentry_transaction_start(tx_ctx, sentry_value_new_null());
+    sentry_transaction_finish(tx);
+
+    sentry_close();
+    TEST_CHECK_INT_EQUAL(called, 3);
+}

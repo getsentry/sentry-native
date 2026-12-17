@@ -455,7 +455,6 @@ init_scope(sentry_scope_t *scope, sentry_scope_data_t *data)
     scope->num_observers = 0;
     scope->is_notifying = 0;
     scope->pending_flush = false;
-    scope->flush_func = NULL;
     scope->state = NULL;
     scope->parent = NULL;
     sentry__mutex_init(&scope->observers_lock);
@@ -491,22 +490,9 @@ get_global_scope(void)
             sentry__mutex_unlock(&g_lock);
             return NULL;
         }
-        sentry_value_set_by_key(contexts, "os", sentry__get_os_context());
-        // the Android SDK adds its device context only if none exists
-#ifndef SENTRY_PLATFORM_ANDROID
-        sentry_value_t device = sentry__get_device_context();
-        if (!sentry_value_is_null(device)) {
-            sentry_value_set_by_key(contexts, "device", device);
-        }
-#endif
-#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)
-        sentry_value_t wine_context = sentry__get_wine_context();
-        if (!sentry_value_is_null(wine_context)) {
-            sentry_value_set_by_key(contexts, "wine", wine_context);
-        } else {
-            sentry_value_decref(wine_context);
-        }
-#endif
+        sentry_value_t defaults = sentry__build_contexts();
+        sentry__value_merge_objects(contexts, defaults);
+        sentry_value_decref(defaults);
         sentry_value_freeze(contexts);
         sentry_value_freeze(sdk);
         sentry__value_replace(&data->client_sdk, sdk);
@@ -722,19 +708,15 @@ flush_scope(sentry_scope_t *scope)
     if (scope->pending_flush && !scope->is_notifying
         && (!access || !access->write)) {
         scope->pending_flush = false;
-        if (scope->flush_func) {
-            scope->flush_func(scope);
+        size_t end = begin_scope_notify(scope);
+        for (size_t i = 0; i < end && i < scope->num_observers; i++) {
+            sentry_scope_observer_t *observer = scope->observers[i];
+            if (observer && observer->flush) {
+                observer->flush(observer->data);
+            }
         }
+        end_scope_notify(scope);
     }
-    sentry__mutex_unlock(&scope->observers_lock);
-}
-
-void
-sentry__scope_set_flush_func(
-    sentry_scope_t *scope, void (*func)(sentry_scope_t *scope))
-{
-    sentry__mutex_lock(&scope->observers_lock);
-    scope->flush_func = func;
     sentry__mutex_unlock(&scope->observers_lock);
 }
 
