@@ -98,7 +98,7 @@ bool sentry__app_hang_flamegraph_is_truncated(
  * gives each frame its `package`, and only the modules that frames reference
  * are written to `debug_meta`.
  *
- * A frame is `in_app` when the file name of its module starts with one of the
+ * A frame is `in_app` when the file name of its module equals one of the
  * `in_app_includes`, ignoring case. With no includes, no frame gets `in_app`.
  *
  * Returns a string to free with `sentry_free`, or NULL when the tree has no
