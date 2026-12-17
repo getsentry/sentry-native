@@ -472,8 +472,7 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
 {
     sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
     TEST_ASSERT(!!fg);
-    // libc <- game kit <- game <- launcher (Windows path), plus one unknown
-    // caller.
+    // libc <- game kit <- game <- launcher, plus one unknown caller.
     void *ips[]
         = { IP(0x20010), IP(0x50011), IP(0x10011), IP(0x30011), IP(0x90011) };
     sentry__app_hang_flamegraph_add_sample(fg, ips, 5);
@@ -485,8 +484,8 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
         modules, make_module("/opt/game/MyGame", 0x10000, 0x1000));
     sentry_value_append(modules,
         make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x20000, 0x1000));
-    sentry_value_append(modules,
-        make_module("C:\\Games\\mygame-launcher.exe", 0x30000, 0x1000));
+    sentry_value_append(
+        modules, make_module("/opt/game/mygame-launcher.exe", 0x30000, 0x1000));
     sentry_value_append(
         modules, make_module("/opt/game/MyGameKit.so", 0x50000, 0x1000));
 
@@ -511,7 +510,7 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
             TEST_CHECK_STRING_EQUAL(package, "/opt/game/MyGame");
             TEST_CHECK(sentry_value_is_true(in_app));
         } else if (strcmp(addr, "0x30011") == 0) {
-            TEST_CHECK_STRING_EQUAL(package, "C:\\Games\\mygame-launcher.exe");
+            TEST_CHECK_STRING_EQUAL(package, "/opt/game/mygame-launcher.exe");
             TEST_CHECK(sentry_value_is_true(in_app));
         } else if (strcmp(addr, "0x50011") == 0) {
             TEST_CHECK_STRING_EQUAL(package, "/opt/game/MyGameKit.so");
