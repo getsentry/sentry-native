@@ -316,14 +316,14 @@ ascii_lower(char c)
 }
 
 static bool
-starts_with_ignore_case(const char *s, const char *prefix)
+equals_ignore_case(const char *a, const char *b)
 {
-    for (; *prefix; s++, prefix++) {
-        if (!*s || ascii_lower(*s) != ascii_lower(*prefix)) {
+    for (; *a && *b; a++, b++) {
+        if (ascii_lower(*a) != ascii_lower(*b)) {
             return false;
         }
     }
-    return true;
+    return *a == *b;
 }
 
 static bool
@@ -332,7 +332,7 @@ is_in_app(const char *path, const char *const *includes, size_t count)
     const char *name = file_name(path);
     for (size_t i = 0; i < count; i++) {
         if (includes[i] && includes[i][0]
-            && starts_with_ignore_case(name, includes[i])) {
+            && equals_ignore_case(name, includes[i])) {
             return true;
         }
     }
