@@ -503,7 +503,9 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
     sentry__jsonwriter_write_key(jw, "images");
     sentry__jsonwriter_write_list_start(jw);
     for (size_t i = 0; i < module_count; i++) {
-        if (ranges[i].used) {
+        if (ranges[i].used
+            && !sentry_value_is_null(
+                sentry_value_get_by_key(ranges[i].value, "debug_id"))) {
             sentry__jsonwriter_write_value(jw, ranges[i].value);
         }
     }
