@@ -1,0 +1,8 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="sentry_test_winui.vcxproj" Id="6c1a4e2b-3f57-4f0b-9c55-0f1d2e3a4b5c" />
+</Solution>

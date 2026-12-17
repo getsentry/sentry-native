@@ -15,9 +15,103 @@
  * On Xbox, MiniDumpWriteDump is provided by xgameplatform.lib
  * (linked by the Xbox toolchain), not dbghelp.lib.
  */
-#    if !defined(SENTRY_PLATFORM_XBOX)
+#    if defined(_MSC_VER) && !defined(SENTRY_PLATFORM_XBOX)
 #        pragma comment(lib, "dbghelp.lib")
 #    endif
+
+#    define MAX_STOWED_EXCEPTIONS 8
+
+/**
+ * Extra memory ranges for MiniDumpWriteDump: the stowed exception pointer
+ * array, and each stowed exception with its stack trace.
+ */
+typedef struct {
+    struct {
+        ULONG64 base;
+        ULONG size;
+    } ranges[1 + 2 * MAX_STOWED_EXCEPTIONS];
+    size_t count;
+    size_t next;
+} memory_ranges_t;
+
+static void
+add_memory_range(memory_ranges_t *memory, ULONG_PTR base, SIZE_T size)
+{
+    // A zero-sized range ends the enumeration.
+    if (base && size) {
+        memory->ranges[memory->count].base = base;
+        memory->ranges[memory->count].size = (ULONG)size;
+        memory->count++;
+    }
+}
+
+/**
+ * Adds the memory of stowed exceptions, which MiniDumpWriteDump does not
+ * capture because no stack references it.
+ */
+static void
+add_stowed_exceptions(
+    HANDLE process, const EXCEPTION_RECORD *record, memory_ranges_t *memory)
+{
+    if (record->ExceptionCode != STATUS_STOWED_EXCEPTION
+        || record->NumberParameters < 2) {
+        return;
+    }
+
+    ULONG_PTR array = record->ExceptionInformation[0];
+    size_t count = MIN(record->ExceptionInformation[1], MAX_STOWED_EXCEPTIONS);
+    add_memory_range(memory, array, count * sizeof(PVOID));
+
+    for (size_t i = 0; i < count; i++) {
+        PVOID address = NULL;
+        STOWED_EXCEPTION_INFORMATION_V2_9600 info = { 0 };
+        if (!ReadProcessMemory(process, (LPCVOID)(array + i * sizeof(PVOID)),
+                &address, sizeof(address), NULL)
+            || !ReadProcessMemory(process, address, &info, sizeof(info), NULL)
+            || info.Header.Signature != STOWED_EXCEPTION_V2_SIGNATURE) {
+            continue;
+        }
+
+        add_memory_range(memory, (ULONG_PTR)address, info.Header.Size);
+        if (info.ExceptionForm == STOWED_EXCEPTION_FORM_STACK_TRACE) {
+            add_memory_range(memory, (ULONG_PTR)info.StackTrace,
+                (SIZE_T)info.StackTraceWords * info.StackTraceWordSize);
+        }
+    }
+}
+
+static BOOL CALLBACK
+minidump_callback(PVOID param, const PMINIDUMP_CALLBACK_INPUT input,
+    PMINIDUMP_CALLBACK_OUTPUT output)
+{
+    memory_ranges_t *memory = (memory_ranges_t *)param;
+    switch (input->CallbackType) {
+    case IncludeModuleCallback:
+    case IncludeThreadCallback:
+    case ModuleCallback:
+    case ThreadCallback:
+    case ThreadExCallback:
+        return TRUE;
+    case MemoryCallback:
+        if (memory->next >= memory->count) {
+            return FALSE;
+        }
+        output->MemoryBase = memory->ranges[memory->next].base;
+        output->MemorySize = memory->ranges[memory->next].size;
+        memory->next++;
+        return TRUE;
+    case ReadMemoryFailureCallback:
+        // Omit unreadable memory instead of failing the dump.
+        output->Status = S_OK;
+        return TRUE;
+    case CancelCallback:
+        output->CheckCancel = FALSE;
+        output->Cancel = FALSE;
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
 
 /**
  * Windows minidump writer
@@ -102,7 +196,18 @@ sentry__write_minidump(
     // Prepare exception information using original pointers from crashed
     // process
     EXCEPTION_POINTERS local_exception_pointers = { 0 };
-    EXCEPTION_RECORD local_exception_record = { 0 };
+    EXCEPTION_RECORD local_exception_record = ctx->platform.exception_record;
+    local_exception_record.ExceptionRecord = NULL;
+    // dbghelp reads the context at the size of all enabled XSTATE features
+    // (11 KiB with AMX), which fits in shared memory but not in a stack copy.
+    PCONTEXT local_context = (PCONTEXT)&ctx->platform.context;
+#    ifdef CONTEXT_XSTATE
+    // Only sizeof(CONTEXT) is copied, without the extended state. Clear its
+    // flag but keep the architecture bit that CONTEXT_XSTATE includes.
+    local_context->ContextFlags &= ~(DWORD)(CONTEXT_XSTATE & ~CONTEXT_CONTROL);
+#    endif
+    local_exception_pointers.ExceptionRecord = &local_exception_record;
+    local_exception_pointers.ContextRecord = local_context;
     MINIDUMP_EXCEPTION_INFORMATION exception_info = { 0 };
     exception_info.ThreadId = ctx->crashed_tid;
     if (ctx->platform.exception_pointers) {
@@ -114,20 +219,40 @@ sentry__write_minidump(
     } else {
         // WER copies exception data into shared memory, so ClientPointers must
         // be false when using the copied record/context.
-        local_exception_record = ctx->platform.exception_record;
-        local_exception_record.ExceptionRecord = NULL;
-        local_exception_pointers.ExceptionRecord = &local_exception_record;
-        local_exception_pointers.ContextRecord
-            = (PCONTEXT)&ctx->platform.context;
         exception_info.ExceptionPointers = &local_exception_pointers;
         exception_info.ClientPointers = FALSE;
     }
 
+    memory_ranges_t memory = { 0 };
+    add_stowed_exceptions(
+        process_handle, &ctx->platform.exception_record, &memory);
+    MINIDUMP_CALLBACK_INFORMATION callback_info
+        = { minidump_callback, &memory };
+    PMINIDUMP_CALLBACK_INFORMATION callback
+        = memory.count > 0 ? &callback_info : NULL;
+
     // Write minidump using Windows API
     BOOL success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
-        file_handle, dump_type, &exception_info, NULL, NULL);
+        file_handle, dump_type, &exception_info, NULL, callback);
 
     DWORD error = GetLastError();
+
+    if (!success && exception_info.ClientPointers) {
+        // dbghelp may fail to read the remote context, e.g. when the enabled
+        // XSTATE features (AMX) extend it past the top of the crashed stack.
+        // Retry with the copied record/context.
+        SENTRY_WARNF(
+            "MiniDumpWriteDump failed with client pointers: %lu", error);
+        exception_info.ExceptionPointers = &local_exception_pointers;
+        exception_info.ClientPointers = FALSE;
+        LARGE_INTEGER offset = { 0 };
+        SetFilePointerEx(file_handle, offset, NULL, FILE_BEGIN);
+        SetEndOfFile(file_handle);
+        memory.next = 0;
+        success = MiniDumpWriteDump(process_handle, ctx->crashed_pid,
+            file_handle, dump_type, &exception_info, NULL, callback);
+        error = GetLastError();
+    }
 
     CloseHandle(process_handle);
     CloseHandle(file_handle);

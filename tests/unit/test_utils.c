@@ -12,6 +12,11 @@
 #    include "sentry_unix_pageallocator.h"
 #endif
 
+#ifdef SENTRY_PLATFORM_ANDROID
+#    include <sys/system_properties.h>
+#    include <sys/utsname.h>
+#endif
+
 #ifdef SENTRY_PLATFORM_WINDOWS
 #    define setenv(k, v, o) _putenv_s(k, v)
 #    define unsetenv(k) _putenv_s(k, "")
@@ -460,6 +465,21 @@ SENTRY_TEST(os)
 #if !defined(SENTRY_PLATFORM_NX) && !defined(SENTRY_PLATFORM_PS)
     TEST_CHECK(sentry_value_get_type(sentry_value_get_by_key(os, "version"))
         == SENTRY_VALUE_TYPE_STRING);
+#endif
+
+#ifdef SENTRY_PLATFORM_ANDROID
+    char version[PROP_VALUE_MAX];
+    TEST_ASSERT(__system_property_get("ro.build.version.release", version) > 0);
+    struct utsname uts;
+    TEST_ASSERT(uname(&uts) == 0);
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(os, "name")), "Android");
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(os, "version")),
+        version);
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(os, "kernel_version")),
+        uts.release);
 #endif
 
     sentry_value_decref(os);

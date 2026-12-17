@@ -1,0 +1,75 @@
+name: Warden (v1)
+
+# The organization's Warden ruleset only covers PRs into the default branch.
+# This workflow covers PRs into any other branch, including v1 and stacked PRs.
+# Update the concurrency group below if this workflow adds non-PR triggers.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches-ignore: [master]
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  warden:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+        contents: read
+        pull-requests: read
+        checks: read
+    env:
+      WARDEN_OPENROUTER_API_KEY: ${{ secrets.WARDEN_OPENROUTER_API_KEY }}
+      WARDEN_MODEL: ${{ secrets.WARDEN_MODEL }}
+      WARDEN_SENTRY_DSN: ${{ secrets.WARDEN_SENTRY_DSN }}
+      WARDEN_SERVICE_URL: ${{ vars.WARDEN_SERVICE_URL }}
+      WARDEN_SERVICE_TOKEN: ${{ secrets.WARDEN_SERVICE_TOKEN }}
+    steps:
+      - name: Check Warden credentials
+        env:
+          HAS_OPENROUTER_API_KEY: ${{ secrets.WARDEN_OPENROUTER_API_KEY != '' }}
+        run: |
+          if [[ "$HAS_OPENROUTER_API_KEY" == "true" ]]; then
+            exit 0
+          fi
+
+          MESSAGE="Warden cannot review this pull request because WARDEN_OPENROUTER_API_KEY is unavailable. Add it to the organization Actions secrets."
+
+          echo "::error::$MESSAGE"
+          printf '## Warden unavailable\n\n%s\n' "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout Org GitHub Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/.github
+          path: .warden-org
+
+      - name: Analyze
+        id: warden-analyze
+        uses: getsentry/warden@v0
+        with:
+          mode: analyze
+          base-config-path: .warden-org/warden.toml
+
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: ${{ always() && steps.warden-analyze.outputs.findings-file != '' }}
+        with:
+          app-id: ${{ secrets.WARDEN_APP_ID }}
+          private-key: ${{ secrets.WARDEN_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }} # access to all repos, cause this is triggered on org level
+
+      - name: Report
+        if: ${{ always() && steps.warden-analyze.outputs.findings-file != '' && steps.app-token.outcome == 'success' }}
+        uses: getsentry/warden@v0
+        with:
+          mode: report
+          findings-file: ${{ steps.warden-analyze.outputs.findings-file }}
+          github-token: ${{ steps.app-token.outputs.token }}
+          base-config-path: .warden-org/warden.toml

@@ -1608,3 +1608,26 @@ SENTRY_TEST(cond_wait_timeout_overflow)
     sentry__cond_free(&cond);
 #endif
 }
+
+SENTRY_THREAD_FN
+current_tid_thread(void *data)
+{
+    *(uint64_t *)data = sentry__current_tid();
+    return 0;
+}
+
+SENTRY_TEST(current_tid)
+{
+    const uint64_t current = sentry__current_tid();
+    TEST_CHECK(current != 0);
+    TEST_CHECK(sentry__current_tid() == current);
+
+    uint64_t other = 0;
+    sentry_threadid_t thread;
+    sentry__thread_init(&thread);
+    TEST_ASSERT(sentry__thread_spawn(&thread, current_tid_thread, &other) == 0);
+    sentry__thread_join(thread);
+    sentry__thread_free(&thread);
+    TEST_CHECK(other != 0);
+    TEST_CHECK(other != current);
+}

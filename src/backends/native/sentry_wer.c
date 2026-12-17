@@ -16,18 +16,6 @@
 #endif
 #include <windows.h>
 
-#ifndef STATUS_FAIL_FAST_EXCEPTION
-#    define STATUS_FAIL_FAST_EXCEPTION ((DWORD)0xC0000602)
-#endif
-
-#ifndef STATUS_STACK_BUFFER_OVERRUN
-#    define STATUS_STACK_BUFFER_OVERRUN ((DWORD)0xC0000409)
-#endif
-
-#ifndef STATUS_HEAP_CORRUPTION
-#    define STATUS_HEAP_CORRUPTION ((DWORD)0xC0000374)
-#endif
-
 static BOOL
 is_fatal_wer_exception(const WER_RUNTIME_EXCEPTION_INFORMATION *info)
 {
@@ -50,14 +38,6 @@ is_fatal_wer_exception(const WER_RUNTIME_EXCEPTION_INFORMATION *info)
     }
 
     return ((const WER_RUNTIME_EXCEPTION_INFORMATION_19041 *)info)->bIsFatal;
-}
-
-static BOOL
-is_native_wer_exception(DWORD code)
-{
-    return code == STATUS_FAIL_FAST_EXCEPTION
-        || code == STATUS_STACK_BUFFER_OVERRUN
-        || code == STATUS_HEAP_CORRUPTION;
 }
 
 static BOOL
@@ -124,6 +104,42 @@ open_native_crash_objects(const sentry_wer_registration_t *registration,
     return TRUE;
 }
 
+static void
+capture_stowed_exception(HANDLE process, const EXCEPTION_RECORD *record,
+    sentry_crash_platform_windows_t *platform)
+{
+    // ExceptionInformation[0] holds an array of pointers to the stowed
+    // exceptions, the most recent first
+    PVOID address = NULL;
+    STOWED_EXCEPTION_INFORMATION_V2_9600 info = { 0 };
+    if (record->ExceptionCode != STATUS_STOWED_EXCEPTION
+        || record->NumberParameters < 2 || record->ExceptionInformation[1] == 0
+        || !ReadProcessMemory(process, (LPCVOID)record->ExceptionInformation[0],
+            &address, sizeof(address), NULL)
+        || !ReadProcessMemory(process, address, &info, sizeof(info), NULL)
+        || info.Header.Signature != STOWED_EXCEPTION_V2_SIGNATURE
+        || info.ExceptionForm != STOWED_EXCEPTION_FORM_STACK_TRACE
+        || info.StackTraceWordSize != sizeof(uintptr_t)) {
+        return;
+    }
+
+    uintptr_t ips[SENTRY_CRASH_MAX_BACKTRACE_FRAMES] = { 0 };
+    size_t count = info.StackTraceWords;
+    if (count > SENTRY_CRASH_MAX_BACKTRACE_FRAMES) {
+        count = SENTRY_CRASH_MAX_BACKTRACE_FRAMES;
+    }
+    if (!ReadProcessMemory(
+            process, info.StackTrace, ips, count * sizeof(uintptr_t), NULL)) {
+        return;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        platform->stowed.ips[i] = ips[i];
+    }
+    platform->stowed.count = (uint32_t)count;
+    platform->stowed_result = info.ResultCode;
+}
+
 static BOOL
 process_wer_exception(
     PVOID context, const WER_RUNTIME_EXCEPTION_INFORMATION *exception_info)
@@ -154,16 +170,14 @@ process_wer_exception(
     }
     InterlockedExchange(&ctx->platform.wer_done, TRUE);
 
-    if (!is_native_wer_exception(
-            exception_info->exceptionRecord.ExceptionCode)) {
-        goto cleanup;
-    }
-
+    // claim any fatal exception that bypassed the unhandled exception filter,
+    // e.g. fast-fails, or exceptions that the WinUI dispatcher fails fast on
     if (InterlockedCompareExchange(&ctx->state, SENTRY_CRASH_STATE_PROCESSING,
             SENTRY_CRASH_STATE_READY)
         == SENTRY_CRASH_STATE_READY) {
         ctx->crashed_pid = GetProcessId(exception_info->hProcess);
         ctx->crashed_tid = GetThreadId(exception_info->hThread);
+        ctx->capture.count = 0;
         ctx->platform.exception_code
             = exception_info->exceptionRecord.ExceptionCode;
         ctx->platform.exception_record = exception_info->exceptionRecord;
@@ -172,13 +186,13 @@ process_wer_exception(
         ctx->platform.num_threads = 1;
         ctx->platform.threads[0].thread_id = ctx->crashed_tid;
         ctx->platform.threads[0].context = exception_info->context;
+        capture_stowed_exception(exception_info->hProcess,
+            &exception_info->exceptionRecord, &ctx->platform);
 
         InterlockedExchange(&ctx->state, SENTRY_CRASH_STATE_CRASHED);
         if (SetEvent(event)) {
             claimed = TRUE;
-            uint64_t timeout_ms = ctx->shutdown_timeout
-                ? ctx->shutdown_timeout
-                : SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS;
+            uint64_t timeout_ms = sentry__crash_handler_wait_timeout(ctx);
             for (uint64_t waited_ms = 0; waited_ms < timeout_ms;
                 waited_ms += SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS) {
                 if (InterlockedCompareExchange(&ctx->state,
@@ -193,7 +207,6 @@ process_wer_exception(
         }
     }
 
-cleanup:
     CloseHandle(event);
     UnmapViewOfFile(ctx);
     CloseHandle(mapping);

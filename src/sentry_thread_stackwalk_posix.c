@@ -6,6 +6,7 @@
 
 #    include "sentry_app_hang_latch.h" // SENTRY_APP_HANG_MAX_FRAMES
 #    include "sentry_logger.h"
+#    include "sentry_sync.h"
 
 #    include <dirent.h>
 #    include <errno.h>
@@ -61,7 +62,7 @@ static size_t g_next_slot = 0;
 static sample_slot_t *
 claim_slot(void)
 {
-    const pid_t tid = (pid_t)syscall(SYS_gettid);
+    const pid_t tid = (pid_t)sentry__current_tid();
     for (size_t i = 0; i < SENTRY_APP_HANG_SAMPLE_SLOTS; i++) {
         sample_slot_t *slot = &g_slots[i];
         __atomic_fetch_add(&slot->running, 1, __ATOMIC_ACQ_REL);
@@ -187,15 +188,14 @@ ensure_installed(void)
     // dl_iterate_phdr for the first time inside the signal handler.
     unw_context_t uc;
     unw_cursor_t cur;
-#        ifdef __clang__
+#        ifdef __GNUC__
 // This pragma is required to build with Werror on ARM64 Ubuntu
-#            pragma clang diagnostic push
-#            pragma clang diagnostic ignored                                   \
-                "-Wgnu-statement-expression-from-macro-expansion"
+#            pragma GCC diagnostic push
+#            pragma GCC diagnostic ignored "-Wpedantic"
 #        endif
     int got_context = unw_getcontext(&uc);
-#        ifdef __clang__
-#            pragma clang diagnostic pop
+#        ifdef __GNUC__
+#            pragma GCC diagnostic pop
 #        endif
     if (got_context == 0 && unw_init_local(&cur, &uc) == 0) {
         for (int i = 0; i < 5 && unw_step(&cur) > 0; i++) { }
