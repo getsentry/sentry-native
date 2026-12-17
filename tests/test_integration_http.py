@@ -2,6 +2,7 @@ import itertools
 import json
 import os
 import subprocess
+import sys
 import time
 
 import pytest
@@ -39,6 +40,7 @@ from .assertions import (
     assert_gzip_file_header,
     assert_attachment_view_hierarchy,
     assert_before_breadcrumb,
+    assert_memory_context,
     assert_no_breadcrumbs,
     wait_for_file,
 )
@@ -966,6 +968,8 @@ def test_capture_minidump(cmake, httpserver):
     assert_attachment_view_hierarchy(envelope)
 
     assert_minidump(envelope)
+    if sys.platform in ("linux", "darwin", "win32"):
+        assert_memory_context(envelope.get_event())
 
 
 def test_capture_with_scope(cmake, httpserver):

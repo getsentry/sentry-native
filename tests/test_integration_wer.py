@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -561,6 +562,26 @@ def build_winui(tmp_path):
     )
 
 
+def find_minidump_stream(minidump, stream_type):
+    count, directory = struct.unpack_from("<II", minidump, 8)
+    for i in range(count):
+        type_, _, rva = struct.unpack_from("<III", minidump, directory + i * 12)
+        if type_ == stream_type:
+            return rva
+    pytest.fail(f"stream {stream_type} is not in the minidump")
+
+
+def read_minidump_memory(minidump, address, size):
+    rva = find_minidump_stream(minidump, 5)  # MemoryListStream
+    (count,) = struct.unpack_from("<I", minidump, rva)
+    for i in range(count):
+        start, length, offset = struct.unpack_from("<QII", minidump, rva + 4 + i * 16)
+        if start <= address and address + size <= start + length:
+            offset += address - start
+            return minidump[offset : offset + size]
+    pytest.fail(f"{address:#x} is not in the minidump")
+
+
 @pytest.mark.skipif(not has_native or is_qemu, reason="native backend not available")
 @pytest.mark.parametrize(
     "crash_arg,exception_code",
@@ -595,6 +616,35 @@ def test_wer_winui(cmake, httpserver, crash_arg, exception_code):
     assert "expected-tag" in report
     assert "some value" in report
     assert "not-expected-tag" not in report
+
+    if exception_code == STATUS_STOWED_EXCEPTION:
+        envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
+        event = envelope.get_event()
+        stowed, _ = event["exception"]["values"]
+        assert stowed["type"] == "0x80004005"  # E_FAIL
+        assert any(
+            frame.get("package", "").endswith("sentry_test_winui.exe")
+            for frame in stowed["stacktrace"]["frames"]
+        )
+
+        # the minidump holds the stowed exception and its stack trace
+        minidump = next(
+            item.payload.bytes
+            for item in envelope
+            if item.headers.get("attachment_type") == "event.minidump"
+        )
+        ptr = "<I" if is_x86 else "<Q"
+        ptr_size = struct.calcsize(ptr)
+        # ExceptionInformation[0] of MINIDUMP_EXCEPTION_STREAM
+        exception = find_minidump_stream(minidump, 6)  # ExceptionStream
+        (array,) = struct.unpack_from("<Q", minidump, exception + 40)
+        (address,) = struct.unpack(ptr, read_minidump_memory(minidump, array, ptr_size))
+        # STOWED_EXCEPTION_INFORMATION_V2 up to StackTrace
+        info = read_minidump_memory(minidump, address, 24 + 2 * ptr_size)
+        assert info[4:8] == b"20ES"  # 'SE02'
+        word_size, words = struct.unpack_from("<II", info, 16 + ptr_size)
+        (stack_trace,) = struct.unpack_from(ptr, info, 24 + ptr_size)
+        read_minidump_memory(minidump, stack_trace, words * word_size)
 
 
 @pytest.mark.skipif(not has_native or is_qemu, reason="native backend not available")

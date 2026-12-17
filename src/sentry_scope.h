@@ -27,6 +27,7 @@ typedef struct sentry_scope_observer_s {
     void *data;
 
     void (*clear)(void *data);
+    void (*flush)(void *data);
 
     void (*set_release)(void *data, sentry_value_t release);
     void (*set_environment)(void *data, sentry_value_t environment);
@@ -67,7 +68,6 @@ struct sentry_scope_s {
     size_t num_observers;
     size_t is_notifying;
     bool pending_flush;
-    void (*flush_func)(sentry_scope_t *scope);
     void *state;
     // immutable after construction
     const sentry_scope_t *parent;
@@ -132,8 +132,6 @@ void sentry__scope_free_one_shot(sentry_scope_t *scope);
  * No-op for scopes without a flush callback.
  */
 void sentry__scope_flush(sentry_scope_t *scope);
-void sentry__scope_set_flush_func(
-    sentry_scope_t *scope, void (*func)(sentry_scope_t *scope));
 void sentry__scope_set_state(sentry_scope_t *scope, void *state);
 
 /**

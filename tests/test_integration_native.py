@@ -25,6 +25,7 @@ from . import (
     is_replay_envelope,
     lib_name,
     make_dsn,
+    prepare_env,
     run,
     run_crash,
     stage_replay,
@@ -51,6 +52,7 @@ from .assertions import (
     wait_for_file,
     assert_user_feedback,
     assert_crash_stack,
+    assert_memory_context,
 )
 from .conditions import has_files, has_http, has_system_proxy, is_arm64e, is_kcov
 from .conditions import has_native, has_oom, is_asan, is_tsan, is_qemu, is_wine, is_x86
@@ -99,6 +101,7 @@ def test_native_capture_crash(cmake, httpserver):
     envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
     assert_native_crash(envelope)
     assert_attachment_view_hierarchy(envelope)
+    assert_memory_context(envelope.get_event())
 
 
 @pytest.mark.parametrize(
@@ -512,7 +515,7 @@ def test_native_scope_updates_without_snapshot(cmake, httpserver, mode, scoped_t
     assert event["tags"] == {"tag": "latest", "binary-tag": "v\0x"}
     assert event["extra"]["large"] == "x" * (1024 * 1024)
     assert set(event["extra"]) == {"large", "expected-trace"}
-    contexts = {"trace", "ipc", "os", "device"}
+    contexts = {"trace", "ipc", "os", "device", "app"}
     if is_wine:
         contexts.add("wine")
     assert set(event["contexts"]) == contexts
@@ -547,7 +550,9 @@ class StallChild:
             ],
             cwd=tmp_path,
             env=crash_env(
-                dict(os.environ, SENTRY_DSN=dsn, SENTRY_TEST_NATIVE_STALL=mode)
+                prepare_env(
+                    dict(os.environ, SENTRY_DSN=dsn, SENTRY_TEST_NATIVE_STALL=mode)
+                )
             ),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -585,7 +590,11 @@ class StallChild:
             else psutil.Process(self.child.pid).children()
         )
         for proc in procs:
-            if "sentry-crash" in proc.name():
+            try:
+                name = proc.name()
+            except psutil.Error:
+                continue
+            if "sentry-crash" in name:
                 return proc
         pytest.fail("native crash daemon not found")
 
