@@ -266,7 +266,7 @@ runs:
     - name: Test (Android)
       if: ${{ env['ANDROID_API'] }}
       id: android-test
-      continue-on-error: ${{ env.ANDROID_BOOTED != 'true' }}
+      continue-on-error: true
       uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
       # keep in sync with Retry emulator (Android): composite action manifests do not support YAML anchors
       with:
@@ -287,6 +287,8 @@ runs:
 
     - name: Retry emulator (Android)
       if: ${{ steps.android-test.outcome == 'failure' && env.ANDROID_BOOTED != 'true' }}
+      id: android-retry
+      continue-on-error: true
       uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
       # keep in sync with Test (Android): composite action manifests do not support YAML anchors
       with:
@@ -304,6 +306,15 @@ runs:
           pytest --capture=no -vv tests
           (cd ndk && ./gradlew :sentry-native-ndk:connectedDebugAndroidTest --stacktrace)
           (cd ndk && ./gradlew :sentry-native-ndk-outproc:connectedDebugAndroidTest --stacktrace)
+
+    - name: Check Android tests
+      if: ${{ env['ANDROID_API'] }}
+      shell: bash
+      env:
+        TEST_OUTCOME: ${{ steps.android-test.outcome }}
+        RETRY_OUTCOME: ${{ steps.android-retry.outcome }}
+      run: |
+        [ "$TEST_OUTCOME" = success ] || [ "$RETRY_OUTCOME" = success ]
 
     - name: Configure WER
       if: ${{ runner.os == 'Windows' }}
