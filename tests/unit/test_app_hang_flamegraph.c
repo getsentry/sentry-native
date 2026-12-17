@@ -472,9 +472,11 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
 {
     sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
     TEST_ASSERT(!!fg);
-    // libc <- game <- launcher (Windows path), plus one unknown caller.
-    void *ips[] = { IP(0x20010), IP(0x10011), IP(0x30011), IP(0x90011) };
-    sentry__app_hang_flamegraph_add_sample(fg, ips, 4);
+    // libc <- game kit <- game <- launcher (Windows path), plus one unknown
+    // caller.
+    void *ips[]
+        = { IP(0x20010), IP(0x50011), IP(0x10011), IP(0x30011), IP(0x90011) };
+    sentry__app_hang_flamegraph_add_sample(fg, ips, 5);
 
     sentry_value_t modules = sentry_value_new_list();
     sentry_value_append(
@@ -485,12 +487,15 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
         make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x20000, 0x1000));
     sentry_value_append(modules,
         make_module("C:\\Games\\mygame-launcher.exe", 0x30000, 0x1000));
+    sentry_value_append(
+        modules, make_module("/opt/game/MyGameKit.so", 0x50000, 0x1000));
 
-    const char *includes[] = { "MYGAME" };
-    sentry_value_t graph = flamegraph_value(fg, 1, modules, includes, 1);
+    // Whole file names, ignoring case: MyGameKit.so only shares a prefix.
+    const char *includes[] = { "MYGAME", "MyGame-Launcher.EXE" };
+    sentry_value_t graph = flamegraph_value(fg, 1, modules, includes, 2);
     check_valid(graph);
     sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
-    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 4);
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 5);
     for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
         sentry_value_t frame = sentry_value_get_by_index(frames, i);
         const char *addr = sentry_value_as_string(
@@ -508,6 +513,10 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
         } else if (strcmp(addr, "0x30011") == 0) {
             TEST_CHECK_STRING_EQUAL(package, "C:\\Games\\mygame-launcher.exe");
             TEST_CHECK(sentry_value_is_true(in_app));
+        } else if (strcmp(addr, "0x50011") == 0) {
+            TEST_CHECK_STRING_EQUAL(package, "/opt/game/MyGameKit.so");
+            TEST_CHECK(!sentry_value_is_true(in_app));
+            TEST_CHECK(!sentry_value_is_null(in_app));
         } else {
             // Outside every module: no package, no in_app.
             TEST_CHECK_STRING_EQUAL(addr, "0x90011");
@@ -519,7 +528,7 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
     // Only the modules that frames use.
     sentry_value_t images = sentry_value_get_by_key(
         sentry_value_get_by_key(graph, "debug_meta"), "images");
-    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 3);
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 4);
     for (size_t i = 0; i < sentry_value_get_length(images); i++) {
         TEST_CHECK(
             strcmp(sentry_value_as_string(sentry_value_get_by_key(
