@@ -1,6 +1,7 @@
 #include "sentry_app_hang_monitor.h"
 
 #include "sentry_alloc.h"
+#include "sentry_app_hang_flamegraph.h"
 #include "sentry_app_hang_latch.h"
 #include "sentry_core.h"
 #include "sentry_logger.h"
@@ -57,8 +58,7 @@ sentry__app_hang_make_debug_meta(sentry_value_t modules)
     const size_t count = sentry_value_get_length(modules);
     for (size_t i = 0; i < count; i++) {
         sentry_value_t module = sentry_value_get_by_index(modules, i);
-        if (!sentry_value_is_null(
-                sentry_value_get_by_key(module, "debug_id"))) {
+        if (sentry__app_hang_module_has_debug_id(module)) {
             sentry_value_append(images, sentry_value_incref(module));
         }
     }
