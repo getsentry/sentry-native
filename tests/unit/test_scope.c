@@ -1214,6 +1214,24 @@ SENTRY_TEST(scope_user_id)
     }
 
     sentry_close();
+
+    // empty installation ID -> no user ID
+    SENTRY_TEST_OPTIONS_NEW(options2);
+    sentry_options_set_installation_id(options2, "");
+    sentry_init(options2);
+    sentry_set_user(sentry_value_new_user(NULL, "erin", NULL, NULL));
+    SENTRY_WITH_SCOPE (scope) {
+        sentry_value_t event = sentry_value_new_object();
+        sentry__scope_apply_to_event(scope, options2, event, SENTRY_SCOPE_NONE);
+        sentry_value_t user = sentry_value_get_by_key(event, "user");
+        TEST_CHECK(sentry_value_is_null(sentry_value_get_by_key(user, "id")));
+        TEST_CHECK_STRING_EQUAL(
+            sentry_value_as_string(sentry_value_get_by_key(user, "username")),
+            "erin");
+        sentry_value_decref(event);
+    }
+
+    sentry_close();
 }
 
 SENTRY_TEST(scope_level)
@@ -2000,11 +2018,9 @@ typedef struct {
 } deferred_flush_observer_data_t;
 
 static void
-deferred_flush_scope(
-    sentry_backend_t *backend, const sentry_options_t *UNUSED(options))
+deferred_flush_scope(void *data)
 {
-    deferred_flush_observer_data_t *d
-        = (deferred_flush_observer_data_t *)backend->data;
+    deferred_flush_observer_data_t *d = (deferred_flush_observer_data_t *)data;
     d->total_flush_count++;
 }
 
@@ -2486,7 +2502,6 @@ SENTRY_TEST(scope_observer_deferred_flush)
     sentry_backend_t *backend = SENTRY_MAKE(sentry_backend_t);
     TEST_ASSERT(!!backend);
     backend->data = &observer_data;
-    backend->flush_scope_func = deferred_flush_scope;
     sentry_options_set_backend(options, backend);
 
     sentry_init(options);
@@ -2494,6 +2509,7 @@ SENTRY_TEST(scope_observer_deferred_flush)
     sentry_scope_observer_t *observer = sentry__scope_observer_new();
     observer->data = &observer_data;
     observer->set_tag = observe_set_tag_mutate_nested_scope;
+    observer->flush = deferred_flush_scope;
 
     SENTRY_WITH_SCOPE_MUT (scope) {
         TEST_CHECK(sentry__scope_add_observer(scope, observer));
@@ -2816,7 +2832,6 @@ SENTRY_TEST(scope_tags_flush)
     sentry_backend_t *backend = SENTRY_MAKE(sentry_backend_t);
     TEST_ASSERT(!!backend);
     backend->data = &flush_data;
-    backend->flush_scope_func = deferred_flush_scope;
     sentry_options_set_backend(options, backend);
     sentry_init(options);
 
@@ -2824,8 +2839,12 @@ SENTRY_TEST(scope_tags_flush)
     sentry_scope_observer_t *observer = sentry__scope_observer_new();
     observer->data = &observer_data;
     observer->set_tag = observe_set_tag;
+    sentry_scope_observer_t *flush_observer = sentry__scope_observer_new();
+    flush_observer->data = &flush_data;
+    flush_observer->flush = deferred_flush_scope;
     SENTRY_WITH_SCOPE_MUT (scope) {
         TEST_CHECK(sentry__scope_add_observer(scope, observer));
+        TEST_CHECK(sentry__scope_add_observer(scope, flush_observer));
     }
 
     flush_data.total_flush_count = 0;
@@ -4295,10 +4314,8 @@ SENTRY_TEST(scope_global_immutable)
     TEST_ASSERT(!!global);
     TEST_CHECK(global->parent == NULL);
     TEST_CHECK(global->state == NULL);
-    TEST_CHECK(global->flush_func == NULL);
     TEST_CHECK_INT_EQUAL(global->num_observers, 0);
     TEST_CHECK(scope->num_observers > 0);
-    TEST_CHECK(scope->flush_func != NULL);
     sentry_scope_t *clone = sentry_scope_clone(scope);
     TEST_ASSERT(!!clone);
     sentry_value_t sdk = sentry__scope_ref_client_sdk(global);

@@ -138,6 +138,7 @@ breakpad_backend_callback(const google_breakpad::MinidumpDescriptor &descriptor,
     sentry_value_t event = sentry_value_new_event();
     sentry_value_set_by_key(
         event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
+    sentry__event_ensure_contexts(event, 0);
 
     SENTRY_WITH_OPTIONS (options) {
         sentry__write_crash_marker(options);

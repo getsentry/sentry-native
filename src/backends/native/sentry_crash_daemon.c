@@ -3364,6 +3364,37 @@ apply_wer_context(sentry_value_t event, const sentry_crash_context_t *ctx)
     sentry_value_set_by_key(
         wer, "report_id", sentry_value_new_string(ctx->platform.wer_report_id));
 }
+
+static void
+add_stowed_exception(sentry_value_t event, const sentry_crash_context_t *ctx)
+{
+    const sentry_crash_capture_t *stowed = &ctx->platform.stowed;
+    size_t count = MIN(stowed->count, SENTRY_CRASH_MAX_BACKTRACE_FRAMES);
+    if (count == 0) {
+        return;
+    }
+
+    sentry_value_t frames = sentry_value_new_list();
+    for (size_t i = count; i > 0; i--) {
+        sentry_value_t frame = sentry_value_new_object();
+        sentry_value_set_by_key(frame, "instruction_addr",
+            sentry__value_new_addr(stowed->ips[i - 1]));
+        sentry_value_append(frames, frame);
+    }
+    sentry_value_t stacktrace = sentry_value_new_object();
+    sentry_value_set_by_key(stacktrace, "frames", frames);
+    // the stack trace holds only return addresses
+    sentry_value_set_by_key(stacktrace, "instruction_addr_adjustment",
+        sentry_value_new_string("all"));
+    enrich_stacktrace(ctx, stacktrace);
+
+    char type[16];
+    snprintf(type, sizeof(type), "0x%08lx",
+        (unsigned long)ctx->platform.stowed_result);
+    sentry_value_t exc = sentry_value_new_exception(type, "Stowed exception");
+    sentry_value_set_by_key(exc, "stacktrace", stacktrace);
+    sentry_event_add_exception(event, exc);
+}
 #endif
 
 static void
@@ -3456,6 +3487,9 @@ build_native_event(const sentry_crash_context_t *ctx, sentry_value_t base,
         }
         exc = sentry__crash_context_build_exception(
             ctx, mechanism_type, handled, stacktrace);
+#if defined(SENTRY_PLATFORM_WINDOWS)
+        add_stowed_exception(event, ctx);
+#endif
         // Wrap exception in values array
         sentry_event_add_exception(event, exc);
     } else {
@@ -4424,6 +4458,7 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
         attachments = sentry_value_incref(ipc->scope.attachments);
     }
     ensure_device_context(base);
+    sentry__event_ensure_contexts(base, (uint32_t)ctx->crashed_pid);
 
     // Apply the app's current upload gate (user consent, offline mode) before
     // submitting anything below, including the dumped run envelopes.

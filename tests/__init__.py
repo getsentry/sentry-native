@@ -243,22 +243,7 @@ def run(
         "./{}".format(exe) if sys.platform != "win32" else "{}\\{}".format(cwd, exe)
     )
     cmd = run_command(executable)
-    if "asan" in os.environ.get("RUN_ANALYZER", ""):
-        asan_options = env.get("ASAN_OPTIONS", "")
-        if "detect_leaks" not in asan_options:
-            env["ASAN_OPTIONS"] = ":".join(
-                filter(
-                    None,
-                    [asan_options, "detect_leaks=1:detect_invalid_join=0"],
-                )
-            )
-        env["LSAN_OPTIONS"] = "suppressions={}".format(
-            os.path.join(sourcedir, "tests", "leaks.txt")
-        )
-    if "llvm-cov" in os.environ.get("RUN_ANALYZER", ""):
-        # continuous mode is only supported on mac right now
-        continuous = "%c" if sys.platform == "darwin" else ""
-        env["LLVM_PROFILE_FILE"] = f"coverage-%p{continuous}.profraw"
+    env = prepare_env(env)
     if "kcov" in os.environ.get("RUN_ANALYZER", ""):
         coverage_dir = os.path.join(cwd, "coverage")
         cmd = [
@@ -300,6 +285,29 @@ def run(
                 cmd=" ".join(cmd), args=" ".join(args)
             )
         ) from None
+
+
+def prepare_env(env):
+    """
+    Apply analyzer settings to a subprocess environment.
+    """
+    if "asan" in os.environ.get("RUN_ANALYZER", ""):
+        asan_options = env.get("ASAN_OPTIONS", "")
+        if "detect_leaks" not in asan_options:
+            env["ASAN_OPTIONS"] = ":".join(
+                filter(
+                    None,
+                    [asan_options, "detect_leaks=1:detect_invalid_join=0"],
+                )
+            )
+        env["LSAN_OPTIONS"] = "suppressions={}".format(
+            os.path.join(sourcedir, "tests", "leaks.txt")
+        )
+    if "llvm-cov" in os.environ.get("RUN_ANALYZER", ""):
+        # continuous mode is only supported on mac right now
+        continuous = "%c" if sys.platform == "darwin" else ""
+        env["LLVM_PROFILE_FILE"] = f"coverage-%p{continuous}.profraw"
+    return env
 
 
 def crash_env(env):

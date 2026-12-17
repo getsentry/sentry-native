@@ -50,6 +50,7 @@ from .assertions import (
     assert_session,
     assert_gzip_file_header,
     assert_logs,
+    assert_memory_context,
     assert_user_feedback,
     wait_for,
     wait_for_file,
@@ -169,6 +170,8 @@ def test_crashpad_codeview(cmake, httpserver):
     assert waiting.result
     assert len(httpserver.log) == 1
     attachments = assert_crashpad_upload(httpserver.log[0][0])
+    if sys.platform != "darwin":
+        assert_memory_context(attachments.event)
     codeviews = {
         name.replace("\\", "/").rsplit("/", 1)[-1]: codeview
         for name, codeview in _minidump_modules(attachments.minidump)
@@ -682,7 +685,10 @@ def test_crashpad_dumping_crash(cmake, httpserver, run_args, build_args):
         (arg for arg in run_args if arg in ("before-send", "on-crash")), None
     )
     if callback:
-        assert json.loads(attachments.callback)["level"] == "fatal"
+        callback_event = json.loads(attachments.callback)
+        assert callback_event["level"] == "fatal"
+        assert callback_event["contexts"]["os"]["name"]
+        assert_memory_context(callback_event)
     else:
         assert attachments.callback is None
     event_id = attachments.event["event_id"]
