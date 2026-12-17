@@ -6,6 +6,7 @@
 #include "sentry_core.h"
 #include "sentry_logger.h"
 #include "sentry_options.h"
+#include "sentry_path.h"
 #include "sentry_string.h"
 #include "sentry_sync.h"
 #include "sentry_thread_stackwalk.h"
@@ -13,10 +14,6 @@
 
 #include <stdio.h>
 #include <string.h>
-
-#if SENTRY_APP_HANG_CAN_SAMPLE
-#    include <unistd.h>
-#endif
 
 sentry_value_t
 sentry__app_hang_make_event(void **ips, size_t frame_count, uint64_t freeze_ms)
@@ -67,8 +64,7 @@ sentry__app_hang_make_debug_meta(sentry_value_t modules)
     const size_t count = sentry_value_get_length(modules);
     for (size_t i = 0; i < count; i++) {
         sentry_value_t module = sentry_value_get_by_index(modules, i);
-        if (!sentry_value_is_null(
-                sentry_value_get_by_key(module, "debug_id"))) {
+        if (sentry__app_hang_module_has_debug_id(module)) {
             sentry_value_append(images, sentry_value_incref(module));
         }
     }
@@ -223,8 +219,7 @@ static bool g_sampling = false;
 static uint64_t g_threshold_ms = 0;
 static uint64_t g_interval_ms = 0;
 static sentry_app_hang_flamegraph_t *g_flamegraph = NULL;
-// Frames in the main executable are in-app, as in the Cocoa SDK. Sentry's
-// stack trace rules decide the rest.
+// Frames in the main executable are in-app, as in the Cocoa SDK.
 static char *g_executable_name = NULL;
 // The first sample of a hang: the event's stack trace if the flamegraph
 // cannot be written.
@@ -234,14 +229,10 @@ static size_t g_first_count = 0;
 static char *
 main_executable_name(void)
 {
-    char path[4096];
-    const ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
-    if (len <= 0) {
-        return NULL;
-    }
-    path[len] = '\0';
-    const char *slash = strrchr(path, '/');
-    return sentry__string_clone(slash ? slash + 1 : path);
+    sentry_path_t *exe = sentry__path_current_exe();
+    char *name = exe ? sentry__string_clone(sentry__path_filename(exe)) : NULL;
+    sentry__path_free(exe);
+    return name;
 }
 
 typedef enum {
@@ -343,9 +334,8 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     }
     sentry_value_t modules = sentry_get_modules_list();
     size_t len = 0;
-    char *json = sentry__app_hang_flamegraph_to_json(g_flamegraph, tid, modules,
-        (const char *const *)&g_executable_name, g_executable_name ? 1 : 0,
-        &len);
+    char *json = sentry__app_hang_flamegraph_to_json(
+        g_flamegraph, tid, modules, g_executable_name, &len);
     sentry_value_decref(modules);
     SENTRY_DEBUGF("app-hang: %zu samples, %zu nodes, %zu frames%s",
         sentry__app_hang_flamegraph_sample_count(g_flamegraph),
