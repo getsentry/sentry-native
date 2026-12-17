@@ -4458,6 +4458,7 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc,
         attachments = sentry_value_incref(ipc->scope.attachments);
     }
     ensure_device_context(base);
+    sentry__event_ensure_contexts(base, (uint32_t)ctx->crashed_pid);
 
     // Apply the app's current upload gate (user consent, offline mode) before
     // submitting anything below, including the dumped run envelopes.
