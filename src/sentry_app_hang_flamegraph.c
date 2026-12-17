@@ -270,33 +270,6 @@ typedef struct {
     bool used;
 } module_range_t;
 
-static uint64_t
-value_as_size(sentry_value_t value)
-{
-    switch (sentry_value_get_type(value)) {
-    case SENTRY_VALUE_TYPE_INT32:
-        // Module finders store sizes up to 4 GiB as int32.
-        return (uint32_t)sentry_value_as_int32(value);
-    case SENTRY_VALUE_TYPE_INT64: {
-        const int64_t size = sentry_value_as_int64(value);
-        return size > 0 ? (uint64_t)size : 0;
-    }
-    case SENTRY_VALUE_TYPE_UINT64:
-        return sentry_value_as_uint64(value);
-    case SENTRY_VALUE_TYPE_DOUBLE: {
-        const double size = sentry_value_as_double(value);
-        return size > 0 ? (uint64_t)size : 0;
-    }
-    case SENTRY_VALUE_TYPE_NULL:
-    case SENTRY_VALUE_TYPE_BOOL:
-    case SENTRY_VALUE_TYPE_STRING:
-    case SENTRY_VALUE_TYPE_LIST:
-    case SENTRY_VALUE_TYPE_OBJECT:
-    default:
-        return 0;
-    }
-}
-
 // ASCII only, unlike `tolower`, which depends on the locale.
 static char
 ascii_lower(char c)
@@ -315,17 +288,10 @@ equals_ignore_case(const char *a, const char *b)
     return *a == *b;
 }
 
-static bool
-is_in_app(const char *path, const char *const *includes, size_t count)
+bool
+sentry__app_hang_module_has_debug_id(sentry_value_t module)
 {
-    const char *name = sentry__path_filename_from_str(path);
-    for (size_t i = 0; i < count; i++) {
-        if (includes[i] && includes[i][0]
-            && equals_ignore_case(name, includes[i])) {
-            return true;
-        }
-    }
-    return false;
+    return !sentry_value_is_null(sentry_value_get_by_key(module, "debug_id"));
 }
 
 static int
@@ -338,8 +304,8 @@ compare_modules(const void *a, const void *b)
 
 // Collects the modules with a known address range, sorted by start address.
 static module_range_t *
-collect_modules(sentry_value_t modules, const char *const *in_app_includes,
-    size_t in_app_include_count, size_t *count_out)
+collect_modules(
+    sentry_value_t modules, const char *executable_name, size_t *count_out)
 {
     *count_out = 0;
     const size_t len = sentry_value_get_type(modules) == SENTRY_VALUE_TYPE_LIST
@@ -357,8 +323,9 @@ collect_modules(sentry_value_t modules, const char *const *in_app_includes,
         sentry_value_t module = sentry_value_get_by_index(modules, i);
         const char *addr = sentry_value_as_string(
             sentry_value_get_by_key(module, "image_addr"));
-        const uint64_t size
-            = value_as_size(sentry_value_get_by_key(module, "image_size"));
+        // Module finders store sizes up to 4 GiB as int32.
+        const uint64_t size = (uint32_t)sentry_value_as_int32(
+            sentry_value_get_by_key(module, "image_size"));
         if (!addr[0] || size == 0) {
             continue;
         }
@@ -370,8 +337,9 @@ collect_modules(sentry_value_t modules, const char *const *in_app_includes,
         range->end = size > UINT64_MAX - start ? UINT64_MAX : start + size;
         range->value = module;
         range->path = path[0] ? path : NULL;
-        range->in_app = range->path
-            && is_in_app(range->path, in_app_includes, in_app_include_count);
+        range->in_app = range->path && executable_name
+            && equals_ignore_case(
+                sentry__path_filename_from_str(range->path), executable_name);
         range->used = false;
     }
     qsort(ranges, count, sizeof(module_range_t), compare_modules);
@@ -412,8 +380,7 @@ write_siblings(sentry_jsonwriter_t *jw, const sentry_app_hang_flamegraph_t *fg,
 
 char *
 sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
-    uint64_t thread_id, sentry_value_t modules,
-    const char *const *in_app_includes, size_t in_app_include_count,
+    uint64_t thread_id, sentry_value_t modules, const char *executable_name,
     size_t *len_out)
 {
     if (len_out) {
@@ -423,8 +390,8 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
         return NULL;
     }
     size_t module_count = 0;
-    module_range_t *ranges = collect_modules(
-        modules, in_app_includes, in_app_include_count, &module_count);
+    module_range_t *ranges
+        = collect_modules(modules, executable_name, &module_count);
 
     sentry_jsonwriter_t *jw = sentry__jsonwriter_new_sb(NULL);
     if (!jw) {
@@ -453,7 +420,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
                 sentry__jsonwriter_write_key(jw, "package");
                 sentry__jsonwriter_write_str(jw, module->path);
             }
-            if (in_app_include_count > 0) {
+            if (executable_name) {
                 sentry__jsonwriter_write_key(jw, "in_app");
                 sentry__jsonwriter_write_bool(jw, module->in_app);
             }
@@ -500,8 +467,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
     sentry__jsonwriter_write_list_start(jw);
     for (size_t i = 0; i < module_count; i++) {
         if (ranges[i].used
-            && !sentry_value_is_null(
-                sentry_value_get_by_key(ranges[i].value, "debug_id"))) {
+            && sentry__app_hang_module_has_debug_id(ranges[i].value)) {
             sentry__jsonwriter_write_value(jw, ranges[i].value);
         }
     }
