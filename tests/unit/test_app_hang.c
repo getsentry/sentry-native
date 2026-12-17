@@ -118,6 +118,32 @@ SENTRY_TEST(app_hang_make_event)
     sentry_value_decref(ev);
 }
 
+SENTRY_TEST(app_hang_make_debug_meta)
+{
+    sentry_value_t modules = sentry_value_new_list();
+    sentry_value_t game = sentry_value_new_object();
+    sentry_value_set_by_key(
+        game, "code_file", sentry_value_new_string("/opt/game/MyGame"));
+    sentry_value_set_by_key(game, "debug_id",
+        sentry_value_new_string("00000000-0000-0000-0000-000000000001-1"));
+    sentry_value_append(modules, game);
+    sentry_value_t libc = sentry_value_new_object();
+    sentry_value_set_by_key(
+        libc, "code_file", sentry_value_new_string("/lib/libc.so.6"));
+    sentry_value_append(modules, libc);
+
+    sentry_value_t debug_meta = sentry__app_hang_make_debug_meta(modules);
+    sentry_value_t images = sentry_value_get_by_key(debug_meta, "images");
+    TEST_CHECK(sentry_value_is_frozen(images));
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 1);
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(
+            sentry_value_get_by_index(images, 0), "code_file")),
+        "/opt/game/MyGame");
+    sentry_value_decref(debug_meta);
+    sentry_value_decref(modules);
+}
+
 static long g_app_hang_seen;
 static char g_app_hang_type[32];
 
