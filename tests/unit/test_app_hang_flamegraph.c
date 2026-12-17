@@ -335,14 +335,15 @@ SENTRY_TEST(app_hang_flamegraph_clear)
         fg, 1, sentry_value_new_null(), NULL, 0, &len));
     TEST_CHECK_INT_EQUAL(len, 0);
 
-    // The old frame is gone from the lookup table too.
-    void *other[] = { IP(0x3000) };
-    sentry__app_hang_flamegraph_add_sample(fg, other, 1);
+    // The old frame is gone from the lookup table too: the same address is
+    // added as a new frame, not found in a stale slot.
+    void *again[] = { IP(0x2001) };
+    sentry__app_hang_flamegraph_add_sample(fg, again, 1);
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_frame_count(fg), 1);
     sentry_value_t graph
         = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
     TEST_CHECK_STRING_EQUAL(
-        node_addr(graph, find_node(graph, roots(graph), "0x3000")), "0x3000");
+        node_addr(graph, find_node(graph, roots(graph), "0x2001")), "0x2001");
     sentry_value_decref(graph);
     sentry__app_hang_flamegraph_free(fg);
 }

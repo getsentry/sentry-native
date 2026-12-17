@@ -39,7 +39,8 @@ struct sentry_app_hang_flamegraph_s {
     // Distinct frame addresses, in the order they were first seen.
     uint64_t *frames;
     flamegraph_node_t *nodes;
-    // Open-addressing hash table from address to frame index, or NONE.
+    // Open-addressing hash table from address to frame index + 1, or 0 when
+    // empty, so the zeroed pages of a new mapping need no reset.
     uint32_t *slots;
     uint32_t slot_mask;
     uint32_t max_frames;
@@ -61,7 +62,8 @@ map_memory(size_t size)
         NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return ptr == MAP_FAILED ? NULL : ptr;
 #else
-    return sentry_malloc(size);
+    // Zeroed, as the slots need: mapped pages already are.
+    return sentry__calloc(1, size);
 #endif
 }
 
@@ -146,8 +148,12 @@ sentry__app_hang_flamegraph_clear(sentry_app_hang_flamegraph_t *fg)
         return;
     }
     // Only the slots must be reset: frames and nodes are written before they
-    // are read.
-    memset(fg->slots, 0xff, ((size_t)fg->slot_mask + 1) * sizeof(uint32_t));
+    // are read. Slots are only written when a frame is added, so with no
+    // frames they are still zero, and an unused flamegraph's pages are never
+    // touched.
+    if (fg->frame_count > 0) {
+        memset(fg->slots, 0, ((size_t)fg->slot_mask + 1) * sizeof(uint32_t));
+    }
     fg->frame_count = 0;
     fg->node_count = 0;
     fg->first_root = NONE;
@@ -160,7 +166,7 @@ slot_of(const sentry_app_hang_flamegraph_t *fg, uint64_t addr)
 {
     uint32_t slot
         = (uint32_t)((addr * FIBONACCI_HASH_64) >> 32) & fg->slot_mask;
-    while (fg->slots[slot] != NONE && fg->frames[fg->slots[slot]] != addr) {
+    while (fg->slots[slot] != 0 && fg->frames[fg->slots[slot] - 1] != addr) {
         slot = (slot + 1) & fg->slot_mask;
     }
     return slot;
@@ -172,7 +178,8 @@ static uint32_t
 child_for(sentry_app_hang_flamegraph_t *fg, uint32_t parent, uint64_t addr)
 {
     const uint32_t slot = slot_of(fg, addr);
-    uint32_t frame = fg->slots[slot];
+    // An empty slot (0) wraps to NONE.
+    uint32_t frame = fg->slots[slot] - 1;
     uint32_t *link
         = parent == NONE ? &fg->first_root : &fg->nodes[parent].first_child;
     if (frame != NONE) {
@@ -191,7 +198,7 @@ child_for(sentry_app_hang_flamegraph_t *fg, uint32_t parent, uint64_t addr)
     if (frame == NONE) {
         frame = fg->frame_count++;
         fg->frames[frame] = addr;
-        fg->slots[slot] = frame;
+        fg->slots[slot] = frame + 1;
     }
     const uint32_t node = fg->node_count++;
     fg->nodes[node].frame = frame;
