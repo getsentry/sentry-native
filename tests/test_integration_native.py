@@ -590,7 +590,11 @@ class StallChild:
             else psutil.Process(self.child.pid).children()
         )
         for proc in procs:
-            if "sentry-crash" in proc.name():
+            try:
+                name = proc.name()
+            except psutil.Error:
+                continue
+            if "sentry-crash" in name:
                 return proc
         pytest.fail("native crash daemon not found")
 
