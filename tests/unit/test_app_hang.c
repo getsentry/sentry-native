@@ -782,6 +782,8 @@ SENTRY_TEST(app_hang_flamegraph_huge_timeout)
     init_flamegraphs(&result, UINT64_MAX, 10, 10, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
+    // A wrapped timeout would report right after the first sample.
+    wait_for_first_sample();
     sleep_ms(300);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
     TEST_CHECK(sentry__atomic_fetch(&g_fake_stackwalks) > 0);
