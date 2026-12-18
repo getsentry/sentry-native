@@ -273,37 +273,27 @@ sentry__thread_state(uint64_t tid)
                                                  : SENTRY_THREAD_RUNNABLE;
     }
     const char *state = status_field(status, "State:");
-    if (!state) {
-        return SENTRY_THREAD_RUNNABLE;
+    if (state) {
+        switch (*state) {
+        case 'D':
+            return SENTRY_THREAD_UNINTERRUPTIBLE;
+        case 'Z':
+        case 'X':
+            return SENTRY_THREAD_GONE;
+        default:
+            break;
+        }
     }
-    switch (*state) {
-    case 'D':
-        return SENTRY_THREAD_UNINTERRUPTIBLE;
-    case 'Z':
-    case 'X':
-        return SENTRY_THREAD_GONE;
-    default:
-        return SENTRY_THREAD_RUNNABLE;
-    }
-}
-
-// A signal from an earlier sample is still pending on a thread that blocks the
-// signal or does not run. Waiting for it again would only use up the timeout
-// and queue one more signal. `SigBlk` cannot be used instead: tools such as
-// valgrind block all signals of every thread in the kernel.
-static bool
-is_signal_pending(uint64_t tid)
-{
-    char status[4096];
-    if (read_thread_status(tid, status, sizeof(status)) <= 0) {
-        return false;
-    }
+    // A signal from an earlier sample is still pending on a thread that blocks
+    // the signal or does not run. `SigBlk` cannot be used instead: tools such
+    // as valgrind block all signals of every thread in the kernel.
     const char *sig_pnd = status_field(status, "SigPnd:");
-    if (!sig_pnd) {
-        return false;
+    if (sig_pnd
+        && (strtoull(sig_pnd, NULL, 16)
+            & (1ULL << (SENTRY_APP_HANG_SIGNAL - 1)))) {
+        return SENTRY_THREAD_SIGNAL_PENDING;
     }
-    unsigned long long pending = strtoull(sig_pnd, NULL, 16);
-    return pending & (1ULL << (SENTRY_APP_HANG_SIGNAL - 1));
+    return SENTRY_THREAD_RUNNABLE;
 }
 
 // Returns a slot that no handler runs in, after clearing what a timed-out
@@ -345,7 +335,7 @@ size_t
 sentry__thread_stackwalk(
     uint64_t target_tid, void **ips, size_t max, uint64_t timeout_ms)
 {
-    if (!ensure_installed() || is_signal_pending(target_tid)) {
+    if (!ensure_installed()) {
         return 0;
     }
     sample_slot_t *slot = acquire_slot();
