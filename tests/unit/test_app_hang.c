@@ -952,6 +952,18 @@ SENTRY_TEST(app_hang_thread_state)
     TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
     // No such thread: thread ids are never reused on macOS.
     TEST_CHECK(sentry__thread_state(UINT64_MAX) == SENTRY_THREAD_GONE);
+    // A thread that exits after its port was kept for the next lookup.
+    sentry__atomic_store(&g_plain_spinning, 1);
+    sentry_threadid_t thread;
+    TEST_ASSERT(sentry__thread_spawn(&thread, plain_spinner, NULL) == 0);
+    uint64_t tid = 0;
+    pthread_threadid_np(thread, &tid);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
+    sentry__atomic_store(&g_plain_spinning, 0);
+    sentry__thread_join(thread);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_GONE);
+    sentry__thread_stackwalk_release();
 #else
     TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_RUNNABLE);
 #endif
