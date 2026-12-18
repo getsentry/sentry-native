@@ -276,7 +276,9 @@ sample_hang(uint64_t hb, uint64_t tid)
         case SENTRY_THREAD_GONE:
             return SAMPLING_THREAD_GONE;
         case SENTRY_THREAD_UNINTERRUPTIBLE:
-            // The sample's signal would only arrive when the wait ends.
+        case SENTRY_THREAD_SIGNAL_PENDING:
+            // A new sample's signal would only arrive when the wait ends, or
+            // behind the one still pending.
             break;
         case SENTRY_THREAD_RUNNABLE:
             n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
