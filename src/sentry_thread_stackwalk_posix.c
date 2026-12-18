@@ -29,8 +29,6 @@
 #        include "sentry.h"
 #    endif
 
-#    define SENTRY_APP_HANG_SIGNAL (SIGRTMIN + 4)
-
 // Each sample uses its own slot. A handler that runs after its sample timed
 // out writes only to its own slot, which nobody reads anymore. A slot is reused
 // only when no handler runs in it.

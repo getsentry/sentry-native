@@ -181,10 +181,12 @@ add_all_threads(sentry_value_t event, uint64_t hung_tid)
         const uint64_t now = sentry__monotonic_time();
         if (now < deadline) {
             const uint64_t remaining = deadline - now;
-            size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
-                remaining < SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS
-                    ? remaining
-                    : SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS);
+            size_t n = sentry__thread_state(tid) == SENTRY_THREAD_SIGNAL_PENDING
+                ? 0
+                : stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
+                      remaining < SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS
+                          ? remaining
+                          : SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS);
             if (n > 0) {
                 sentry_value_set_stacktrace(thread, ips, n);
                 walked++;
@@ -202,8 +204,10 @@ static bool
 app_hang_capture(uint64_t hang_time_ms, uint64_t tid)
 {
     void *ips[SENTRY_APP_HANG_MAX_FRAMES];
-    size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
-        SENTRY_APP_HANG_HUNG_THREAD_TIMEOUT_MS);
+    size_t n = sentry__thread_state(tid) == SENTRY_THREAD_SIGNAL_PENDING
+        ? 0
+        : stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
+              SENTRY_APP_HANG_HUNG_THREAD_TIMEOUT_MS);
     if (n == 0) {
         SENTRY_DEBUG("app-hang: no frames sampled, skipping event");
         return false;
