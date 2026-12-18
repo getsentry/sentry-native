@@ -3511,9 +3511,9 @@ typedef enum {
  * with `EINTR`. On macOS and Windows, the thread is suspended for each sample
  * instead, and its blocking calls are not interrupted.
  *
- * The flamegraph mode is supported on Linux, macOS, and Windows x64 and ARM64
- * (MSVC and ClangCL builds). On other platforms, including Windows x86, MinGW
- * builds and Xbox, hangs are reported as snapshots and a warning is logged.
+ * The flamegraph mode is supported on Linux, macOS, and Windows with MSVC or
+ * ClangCL (not Xbox). On other platforms and builds, including MinGW, hangs
+ * are reported as snapshots and a warning is logged.
  * Only has an effect if app-hang detection is enabled via
  * `sentry_options_set_enable_app_hang_tracking`.
  */
