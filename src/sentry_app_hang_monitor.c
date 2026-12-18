@@ -559,6 +559,9 @@ worker(void *arg)
             }
         }
     }
+#    if defined(SENTRY_PLATFORM_MACOS)
+    sentry__thread_stackwalk_release();
+#    endif
     return 0;
 }
 

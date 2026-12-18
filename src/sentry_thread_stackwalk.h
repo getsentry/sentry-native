@@ -56,6 +56,13 @@ typedef enum {
 // longer listed, else `SENTRY_THREAD_RUNNABLE`; other platforms always report
 // `SENTRY_THREAD_RUNNABLE`. Does not allocate or lock.
 sentry_thread_state_t sentry__thread_state(uint64_t tid);
+
+#    if defined(SENTRY_PLATFORM_MACOS)
+// Releases the thread port that `sentry__thread_state` and
+// `sentry__thread_stackwalk` keep between calls. Not thread-safe: those keep it
+// for the watchdog thread, which calls this after its last walk.
+void sentry__thread_stackwalk_release(void);
+#    endif
 #endif
 
 #if SENTRY_HAS_THREAD_LIST
