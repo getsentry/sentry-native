@@ -849,14 +849,15 @@ SENTRY_TEST(app_hang_flamegraph_thread_exits)
 
 #if defined(SENTRY_PLATFORM_MACOS)
 static volatile long g_plain_spinning;
-static void *volatile g_spin_return_address;
+static void *g_spin_return_address;
 
 // Spins in a frame of its own, after recording where it returns to: the raw
 // return address the stackwalk must report for its caller's frame.
 __attribute__((noinline)) static void
 spin_in_helper(void)
 {
-    g_spin_return_address = __builtin_return_address(0);
+    __atomic_store_n(
+        &g_spin_return_address, __builtin_return_address(0), __ATOMIC_RELEASE);
     while (sentry__atomic_fetch(&g_plain_spinning)) {
         volatile int x = 0;
         for (int i = 0; i < 1000; i++) {
@@ -891,7 +892,9 @@ SENTRY_TEST(app_hang_stackwalk_raw_return_addresses)
     TEST_ASSERT(sentry__thread_spawn(&thread, plain_spinner, NULL) == 0);
     uint64_t tid = 0;
     pthread_threadid_np(thread, &tid);
-    for (int i = 0; i < 500 && !g_spin_return_address; i++) {
+    for (int i = 0;
+        i < 500 && !__atomic_load_n(&g_spin_return_address, __ATOMIC_ACQUIRE);
+        i++) {
         sleep_ms(2);
     }
     void *ips[64];
