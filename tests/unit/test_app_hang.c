@@ -11,6 +11,8 @@
 #include <string.h>
 
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+#    include <pthread.h>
+#    include <signal.h>
 #    include <sys/prctl.h>
 #    include <sys/syscall.h>
 #    include <unistd.h>
@@ -854,6 +856,24 @@ SENTRY_TEST(app_hang_thread_state)
     prctl(PR_SET_NAME, "State: D", 0, 0, 0);
     TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
     prctl(PR_SET_NAME, name, 0, 0, 0);
+    // A sampling signal the thread blocks stays pending. Valgrind takes
+    // pending signals out of the kernel's queue, so `SigPnd` stays empty there.
+    const char *analyzer = getenv("RUN_ANALYZER");
+    if (!analyzer || !strstr(analyzer, "valgrind")) {
+        sigset_t sampling;
+        sigset_t old;
+        sigemptyset(&sampling);
+        sigaddset(&sampling, SENTRY_APP_HANG_SIGNAL);
+        pthread_sigmask(SIG_BLOCK, &sampling, &old);
+        syscall(SYS_tgkill, getpid(), (pid_t)self, SENTRY_APP_HANG_SIGNAL);
+        TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_SIGNAL_PENDING);
+        // Taken off the queue before unblocking: no handler may be installed.
+        const struct timespec no_wait = { 0, 0 };
+        TEST_CHECK(
+            sigtimedwait(&sampling, NULL, &no_wait) == SENTRY_APP_HANG_SIGNAL);
+        pthread_sigmask(SIG_SETMASK, &old, NULL);
+        TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
+    }
 #else
     TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_RUNNABLE);
 #endif
