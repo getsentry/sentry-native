@@ -1,18 +1,21 @@
 #include "sentry_cuda.h"
 
-#if defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID)
+#if (defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID))      \
+    || (defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX))
 
 #    include "sentry_logger.h"
 #    include "sentry_value.h"
 
 #    include <ctype.h>
-#    include <dlfcn.h>
 #    include <errno.h>
 #    include <limits.h>
 #    include <stdio.h>
 #    include <stdlib.h>
 #    include <string.h>
-#    include <unistd.h>
+#    ifndef SENTRY_PLATFORM_WINDOWS
+#        include <dlfcn.h>
+#        include <unistd.h>
+#    endif
 
 typedef void *nvml_device_t;
 
@@ -30,11 +33,6 @@ typedef struct {
 static bool
 load_nvml(nvml_t *nvml)
 {
-    // Never unloaded, the app may use it as well.
-    void *lib = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!lib) {
-        return false;
-    }
     const struct {
         const char *name;
         void *func;
@@ -48,6 +46,33 @@ load_nvml(nvml_t *nvml)
         { "nvmlDeviceGetName", &nvml->name },
         { "nvmlDeviceGetUUID", &nvml->uuid },
     };
+    // Never unloaded, the app may use it as well.
+#    ifdef SENTRY_PLATFORM_WINDOWS
+    HMODULE lib = LoadLibraryW(L"nvml.dll");
+    if (!lib) {
+        wchar_t path[MAX_PATH];
+        DWORD len = ExpandEnvironmentStringsW(
+            L"%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvml.dll", path,
+            MAX_PATH);
+        if (len > 0 && len < MAX_PATH) {
+            lib = LoadLibraryW(path);
+        }
+    }
+    if (!lib) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
+        FARPROC symbol = GetProcAddress(lib, symbols[i].name);
+        if (!symbol) {
+            return false;
+        }
+        memcpy(symbols[i].func, &symbol, sizeof(symbol));
+    }
+#    else
+    void *lib = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) {
+        return false;
+    }
     for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
         void *symbol = dlsym(lib, symbols[i].name);
         if (!symbol) {
@@ -55,6 +80,7 @@ load_nvml(nvml_t *nvml)
         }
         memcpy(symbols[i].func, &symbol, sizeof(symbol));
     }
+#    endif
     return true;
 }
 
@@ -166,13 +192,42 @@ get_gpu_context(void)
     return gpu;
 }
 
+static void
+get_hostname(char *buf, size_t len)
+{
+    buf[0] = '\0';
+#    ifdef SENTRY_PLATFORM_WINDOWS
+    wchar_t wbuf[256];
+    DWORD wlen = (DWORD)(sizeof(wbuf) / sizeof(wbuf[0]));
+    if (GetComputerNameExW(ComputerNameDnsHostname, wbuf, &wlen)) {
+        if (WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, buf, (int)len, NULL, NULL)
+            == 0) {
+            buf[0] = '\0';
+        }
+    }
+#    else
+    if (gethostname(buf, len - 1) != 0) {
+        buf[0] = '\0';
+    }
+    buf[len - 1] = '\0';
+#    endif
+}
+
+static int32_t
+get_pid(void)
+{
+#    ifdef SENTRY_PLATFORM_WINDOWS
+    return (int32_t)GetCurrentProcessId();
+#    else
+    return (int32_t)getpid();
+#    endif
+}
+
 void
 sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
 {
     char host[256] = "";
-    if (gethostname(host, sizeof(host) - 1) != 0) {
-        host[0] = '\0';
-    }
+    get_hostname(host, sizeof(host));
     static const char *const node_names[]
         = { "NODE_NAME", "KUBERNETES_NODE_NAME", "SLURMD_NODENAME" };
     const char *node = first_env(node_names, 3);
@@ -188,12 +243,13 @@ sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
             tags, "server_name", sentry_value_new_string(host));
     }
 
+    int32_t current_pid = get_pid();
     char pid[16];
-    snprintf(pid, sizeof(pid), "%d", (int)getpid());
+    snprintf(pid, sizeof(pid), "%d", (int)current_pid);
     sentry_value_set_by_key(tags, "process.pid", sentry_value_new_string(pid));
     sentry_value_t process = sentry_value_new_object();
     sentry_value_set_by_key(
-        process, "pid", sentry_value_new_int32((int32_t)getpid()));
+        process, "pid", sentry_value_new_int32(current_pid));
     sentry_value_set_by_key(contexts, "process", process);
 
     sentry_value_t gpu = get_gpu_context();

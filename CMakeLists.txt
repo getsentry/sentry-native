@@ -1264,6 +1264,29 @@ if(SENTRY_BUILD_TESTS)
 	target_sources(sentry_test_malloc_lock PRIVATE tests/fixtures/malloc_lock.c)
 	target_compile_definitions(sentry_test_malloc_lock PRIVATE SENTRY_TEST_MALLOC_LOCK)
 	target_compile_options(sentry_test_malloc_lock PRIVATE $<TARGET_PROPERTY:sentry_test_integration,COMPILE_OPTIONS>)
+
+	if((LINUX AND NOT ANDROID) OR (WIN32 AND NOT XBOX))
+		add_library(sentry_test_fake_nvml SHARED EXCLUDE_FROM_ALL tests/fixtures/fake_nvml.c)
+		if(WIN32)
+			set_target_properties(sentry_test_fake_nvml PROPERTIES
+				PREFIX ""
+				OUTPUT_NAME "nvml"
+				RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+				RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+				RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+				RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+				RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+			)
+		else()
+			set_target_properties(sentry_test_fake_nvml PROPERTIES
+				PREFIX "lib"
+				OUTPUT_NAME "nvidia-ml"
+				SOVERSION 1
+				VERSION 1
+				LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fake_nvml"
+			)
+		endif()
+	endif()
 endif()
 
 # Limit the exported symbols when sentry is built as a shared library to those with a "sentry_" prefix:

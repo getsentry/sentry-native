@@ -3322,7 +3322,8 @@ SENTRY_EXPERIMENTAL_API int sentry_options_get_split_gpu_crash_events(
  * uses. The process ID is that of the process which called `sentry_init`, so
  * call it after `fork`.
  *
- * Note: These values identify the machine. Only has an effect on Linux.
+ * Note: These values identify the machine. Only has an effect on Linux and
+ * Windows.
  *
  * Disabled by default.
  */

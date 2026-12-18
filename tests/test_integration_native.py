@@ -177,7 +177,9 @@ def test_native_gpu_dump(cmake, httpserver, split):
     assert_minidump(crash)
 
 
-@pytest.mark.skipif(sys.platform != "linux" or is_x86, reason="needs Linux NVML")
+@pytest.mark.skipif(
+    sys.platform not in ("linux", "win32"), reason="needs Linux or Windows NVML"
+)
 @pytest.mark.parametrize(
     "gpu_env,uuid",
     [
@@ -201,28 +203,46 @@ def test_native_gpu_dump(cmake, httpserver, split):
 )
 def test_native_cuda_tags(cmake, httpserver, gpu_env, uuid):
     """Both events of a GPU crash name the GPU, the machine, and the process."""
-    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    tmp_path = cmake(
+        ["sentry_test_integration", "sentry_test_fake_nvml"],
+        {"SENTRY_BACKEND": "native"},
+    )
     (tmp_path / "gpu.nvcudmp").write_bytes(GPU_DUMP)
 
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver), NODE_NAME="gpu-node-1")
-    for name in ("CUDA_VISIBLE_DEVICES", "LOCAL_RANK", "SLURM_LOCALID"):
+    for name in (
+        "CUDA_VISIBLE_DEVICES",
+        "LOCAL_RANK",
+        "SLURM_LOCALID",
+        "SENTRY_TEST_FAKE_NVML_FAIL",
+    ):
         env.pop(name, None)
+
+    is_win_target = sys.platform == "win32" or is_wine
+    fake_nvml_dir = tmp_path / "fake_nvml"
+    staged_dll = tmp_path / "nvml.dll"
     if gpu_env is not None:
-        source = os.path.join(os.path.dirname(__file__), "fixtures", "fake_nvml.c")
-        subprocess.check_call(
-            ["cc", "-shared", "-fPIC", "-o", tmp_path / "libnvidia-ml.so.1", source]
-        )
         env.update(gpu_env)
-        env["LD_LIBRARY_PATH"] = f"{tmp_path}:{env.get('LD_LIBRARY_PATH', '')}"
+    else:
+        env["SENTRY_TEST_FAKE_NVML_FAIL"] = "1"
+
+    if is_win_target:
+        shutil.copy2(fake_nvml_dir / "nvml.dll", staged_dll)
+    else:
+        env["LD_LIBRARY_PATH"] = f"{fake_nvml_dir}:{env.get('LD_LIBRARY_PATH', '')}"
 
     httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
-    run_crash(
-        tmp_path,
-        "sentry_test_integration",
-        ["log", "attach-gpu-dump", "split-gpu-crash", "cuda-tags", "crash"],
-        env=env,
-        wait_for_daemon=True,
-    )
+    try:
+        run_crash(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "attach-gpu-dump", "split-gpu-crash", "cuda-tags", "crash"],
+            env=env,
+            wait_for_daemon=True,
+        )
+    finally:
+        if is_win_target:
+            staged_dll.unlink(missing_ok=True)
 
     event = assert_gpu_crash(httpserver.log, split=True).get_event()
     tags, contexts = event["tags"], event["contexts"]
