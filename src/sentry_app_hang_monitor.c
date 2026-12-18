@@ -470,15 +470,20 @@ next_wait_ms(uint64_t last_fired_hb)
     if (g_sampling && !sentry__app_hang_is_paused()) {
         // Wake up when sampling should start, not up to a poll interval later.
         const uint64_t hb = sentry__app_hang_current_latch().last_heartbeat_ms;
-        if (hb != 0 && hb != last_fired_hb) {
-            const uint64_t start_at = add_ms(hb, g_threshold_ms);
-            const uint64_t now = sentry__monotonic_time();
-            if (start_at <= now) {
-                return 1;
-            }
-            if (start_at - now < SENTRY_APP_HANG_POLL_MS) {
-                return start_at - now;
-            }
+        if (hb == 0 || hb == last_fired_hb) {
+            // No heartbeat yet, or this freeze is already reported: a new
+            // heartbeat must be seen before its sampling is due to start.
+            return g_threshold_ms < SENTRY_APP_HANG_POLL_MS
+                ? g_threshold_ms
+                : SENTRY_APP_HANG_POLL_MS;
+        }
+        const uint64_t start_at = add_ms(hb, g_threshold_ms);
+        const uint64_t now = sentry__monotonic_time();
+        if (start_at <= now) {
+            return 1;
+        }
+        if (start_at - now < SENTRY_APP_HANG_POLL_MS) {
+            return start_at - now;
         }
     }
 #    else
