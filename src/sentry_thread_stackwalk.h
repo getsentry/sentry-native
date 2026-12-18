@@ -28,8 +28,8 @@
 // stack, and writing the instruction pointers into `ips_out` (IPs only; no
 // symbolication while suspended). Returns the number of frames captured.
 // `timeout_ms` limits the wait for a thread that does not respond (Linux and
-// Android only). On Linux and Android, call it only when `sentry__thread_state`
-// reports `SENTRY_THREAD_RUNNABLE`.
+// Android only). Skip it when `sentry__thread_state` reports
+// `SENTRY_THREAD_SIGNAL_PENDING`: it would only wait out the timeout.
 size_t sentry__thread_stackwalk(uint64_t target_tid, void **ips_out,
     size_t max_frames, uint64_t timeout_ms);
 
@@ -45,6 +45,11 @@ typedef enum {
     // Exited.
     SENTRY_THREAD_GONE,
 } sentry_thread_state_t;
+
+#    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+// The real-time signal that interrupts a thread to sample it.
+#        define SENTRY_APP_HANG_SIGNAL (SIGRTMIN + 4)
+#    endif
 
 // What a sample of the thread could do now. Linux and Android read the
 // thread's status; other platforms report `SENTRY_THREAD_RUNNABLE`. Does not
