@@ -205,7 +205,7 @@ def test_native_cuda_tags(cmake, httpserver, gpu_env, uuid):
     """Both events of a GPU crash name the GPU, the machine, and the process."""
     tmp_path = cmake(
         ["sentry_test_integration", "sentry_test_fake_nvml"],
-        {"SENTRY_BACKEND": "native"},
+        {"SENTRY_BACKEND": "native", "SENTRY_INTEGRATION_CUDA": "ON"},
     )
     (tmp_path / "gpu.nvcudmp").write_bytes(GPU_DUMP)
 
@@ -236,7 +236,7 @@ def test_native_cuda_tags(cmake, httpserver, gpu_env, uuid):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "attach-gpu-dump", "split-gpu-crash", "cuda-tags", "crash"],
+            ["log", "attach-gpu-dump", "split-gpu-crash", "crash"],
             env=env,
             wait_for_daemon=True,
         )

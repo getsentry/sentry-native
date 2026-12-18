@@ -1,4 +1,6 @@
-#include "sentry_cuda.h"
+#include "sentry_integration_cuda.h"
+#include "sentry_alloc.h"
+#include "sentry_scope.h"
 
 #if (defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID))      \
     || (defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX))
@@ -223,8 +225,8 @@ get_pid(void)
 #    endif
 }
 
-void
-sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
+static void
+cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
 {
     char host[256] = "";
     get_hostname(host, sizeof(host));
@@ -264,11 +266,81 @@ sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
 
 #else
 
-void
-sentry__cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
+static void
+cuda_add_tags(sentry_value_t tags, sentry_value_t contexts)
 {
     (void)tags;
     (void)contexts;
 }
 
 #endif
+
+typedef struct {
+    sentry_scope_t *scope;
+    sentry_value_t existing;
+} cuda_merge_ctx_t;
+
+static int
+merge_tag_if_missing(const char *key, sentry_value_t value, void *userdata)
+{
+    cuda_merge_ctx_t *ctx = (cuda_merge_ctx_t *)userdata;
+    if (sentry_value_is_null(sentry_value_get_by_key(ctx->existing, key))) {
+        sentry_scope_set_tag(ctx->scope, key, sentry_value_as_string(value));
+    }
+    return 0;
+}
+
+static int
+merge_context_if_missing(const char *key, sentry_value_t value, void *userdata)
+{
+    cuda_merge_ctx_t *ctx = (cuda_merge_ctx_t *)userdata;
+    sentry_value_t existing = sentry_value_get_by_key(ctx->existing, key);
+    if (sentry_value_is_null(existing)) {
+        sentry_value_incref(value);
+        sentry_scope_set_context(ctx->scope, key, value);
+    } else if (sentry_value_get_type(existing) == SENTRY_VALUE_TYPE_OBJECT
+        && sentry_value_get_type(value) == SENTRY_VALUE_TYPE_OBJECT) {
+        sentry_value_t merged = sentry__value_clone(existing);
+        sentry__value_merge_objects(merged, value);
+        sentry_scope_set_context(ctx->scope, key, merged);
+    }
+    return 0;
+}
+
+static void
+register_cuda(void *UNUSED(data), sentry_scope_t *scope,
+    const sentry_options_t *UNUSED(options))
+{
+    // read without the scope lock, because the driver may be slow
+    sentry_value_t tags = sentry_value_new_object();
+    sentry_value_t contexts = sentry_value_new_object();
+    cuda_add_tags(tags, contexts);
+
+    sentry_value_t existing_tags = sentry__scope_load_tags(scope);
+    cuda_merge_ctx_t tag_ctx = { scope, existing_tags };
+    sentry_value_foreach_key_value(tags, merge_tag_if_missing, &tag_ctx);
+    sentry_value_decref(existing_tags);
+
+    sentry_value_t existing_contexts = sentry__scope_load_contexts(scope);
+    cuda_merge_ctx_t ctx_ctx = { scope, existing_contexts };
+    sentry_value_foreach_key_value(
+        contexts, merge_context_if_missing, &ctx_ctx);
+    sentry_value_decref(existing_contexts);
+
+    sentry_value_decref(tags);
+    sentry_value_decref(contexts);
+}
+
+sentry_integration_t *
+sentry_integration_cuda_new(void)
+{
+    sentry_integration_t *integration = SENTRY_MAKE(sentry_integration_t);
+    if (!integration) {
+        return NULL;
+    }
+
+    integration->name = "cuda";
+    integration->register_func = register_cuda;
+
+    return integration;
+}

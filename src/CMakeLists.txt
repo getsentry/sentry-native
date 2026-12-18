@@ -19,8 +19,6 @@ sentry_target_sources_cwd(sentry
 	sentry_crash_reserve.c
 	sentry_crash_reserve.h
 	sentry_cpu_relax.h
-	sentry_cuda.c
-	sentry_cuda.h
 	sentry_database.c
 	sentry_database.h
 	sentry_envelope.c
@@ -314,6 +312,13 @@ if(SENTRY_INTEGRATION_WER AND WIN32)
 	sentry_target_sources_cwd(sentry
 		integrations/sentry_integration_wer.c
 		integrations/sentry_integration_wer.h
+	)
+endif()
+if(SENTRY_INTEGRATION_CUDA AND ((LINUX AND NOT ANDROID) OR (WIN32 AND NOT XBOX)))
+	target_compile_definitions(sentry PRIVATE SENTRY_INTEGRATION_CUDA)
+	sentry_target_sources_cwd(sentry
+		integrations/sentry_integration_cuda.c
+		integrations/sentry_integration_cuda.h
 	)
 endif()
 

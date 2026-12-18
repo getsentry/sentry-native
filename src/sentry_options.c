@@ -21,6 +21,10 @@
 #    include "integrations/sentry_integration_wer.h"
 #endif
 
+#ifdef SENTRY_INTEGRATION_CUDA
+#    include "integrations/sentry_integration_cuda.h"
+#endif
+
 static double
 normalize_sample_rate(double sample_rate, double default_value)
 {
@@ -136,7 +140,6 @@ sentry_options_new(void)
     opts->send_client_reports = true;
     opts->enable_large_attachments = false;
     opts->split_gpu_crash_events = false;
-    opts->enable_cuda_tags = false;
     opts->attach_stacktrace = false;
 #ifdef SENTRY_INTEGRATION_PLATFORM
     if (!sentry__options_add_integration(
@@ -150,6 +153,9 @@ sentry_options_new(void)
 #endif
 #ifdef SENTRY_INTEGRATION_WER
     sentry__options_add_integration(opts, sentry_integration_wer_new());
+#endif
+#ifdef SENTRY_INTEGRATION_CUDA
+    sentry__options_add_integration(opts, sentry_integration_cuda_new());
 #endif
 
     return opts;
@@ -1148,19 +1154,6 @@ int
 sentry_options_get_split_gpu_crash_events(const sentry_options_t *opts)
 {
     return opts->split_gpu_crash_events;
-}
-
-void
-sentry_options_set_enable_cuda_tags(
-    sentry_options_t *opts, int enable_cuda_tags)
-{
-    opts->enable_cuda_tags = !!enable_cuda_tags;
-}
-
-int
-sentry_options_get_enable_cuda_tags(const sentry_options_t *opts)
-{
-    return opts->enable_cuda_tags;
 }
 
 void
