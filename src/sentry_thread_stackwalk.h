@@ -23,6 +23,20 @@
 #    define SENTRY_HAS_THREAD_LIST 0
 #endif
 
+// Windows builds that unwind a copy of the suspended thread's stack after
+// resuming it: MSVC and ClangCL for x64 and ARM64. Unwinding the suspended
+// thread in place can deadlock: `RtlLookupFunctionEntry` takes loader and
+// function table locks the suspended thread may hold. Other Windows builds
+// (x86, ARM64EC, MinGW, Xbox) walk in place; the copy is not validated there.
+// Exactly these builds sample hung threads on Windows.
+#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)         \
+    && defined(_MSC_VER) && (defined(_M_AMD64) || defined(_M_ARM64))           \
+    && !defined(_M_ARM64EC)
+#    define SENTRY_STACKWALK_FROM_COPY 1
+#else
+#    define SENTRY_STACKWALK_FROM_COPY 0
+#endif
+
 #if SENTRY_HAS_THREAD_STACKWALK
 // Captures the call stack of another thread by suspending it, walking its
 // stack, and writing the instruction pointers into `ips_out` (IPs only; no
