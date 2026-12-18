@@ -132,6 +132,9 @@ sentry_options_new(void)
     opts->enable_app_hang_tracking = false;
     opts->app_hang_timeout = 5000;
     opts->app_hang_thread_stackwalk_mode = SENTRY_THREAD_STACKWALK_MODE_SINGLE;
+    opts->app_hang_mode = SENTRY_APP_HANG_MODE_SNAPSHOT;
+    opts->app_hang_sampling_threshold = 250;
+    opts->app_hang_sampling_interval = 50;
     opts->http_retry = false;
     opts->send_client_reports = true;
     opts->enable_large_attachments = false;
@@ -1120,6 +1123,60 @@ sentry_thread_stackwalk_mode_t
 sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts)
 {
     return (sentry_thread_stackwalk_mode_t)opts->app_hang_thread_stackwalk_mode;
+}
+
+void
+sentry_options_set_app_hang_mode(
+    sentry_options_t *opts, sentry_app_hang_mode_t mode)
+{
+    const int imode = (int)mode;
+    opts->app_hang_mode = imode == SENTRY_APP_HANG_MODE_FLAMEGRAPH
+        ? SENTRY_APP_HANG_MODE_FLAMEGRAPH
+        : SENTRY_APP_HANG_MODE_SNAPSHOT;
+}
+
+sentry_app_hang_mode_t
+sentry_options_get_app_hang_mode(const sentry_options_t *opts)
+{
+    return (sentry_app_hang_mode_t)opts->app_hang_mode;
+}
+
+void
+sentry_options_set_app_hang_sampling_threshold(
+    sentry_options_t *opts, uint64_t threshold_ms)
+{
+    if (threshold_ms < SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS) {
+        SENTRY_WARNF("app-hang: sampling threshold of %" PRIu64
+                     "ms is below the minimum of %dms, clamping",
+            threshold_ms, SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS);
+        threshold_ms = SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS;
+    }
+    opts->app_hang_sampling_threshold = threshold_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_sampling_threshold(const sentry_options_t *opts)
+{
+    return opts->app_hang_sampling_threshold;
+}
+
+void
+sentry_options_set_app_hang_sampling_interval(
+    sentry_options_t *opts, uint64_t interval_ms)
+{
+    if (interval_ms < SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS) {
+        SENTRY_WARNF("app-hang: sampling interval of %" PRIu64
+                     "ms is below the minimum of %dms, clamping",
+            interval_ms, SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS);
+        interval_ms = SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS;
+    }
+    opts->app_hang_sampling_interval = interval_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_sampling_interval(const sentry_options_t *opts)
+{
+    return opts->app_hang_sampling_interval;
 }
 
 void
