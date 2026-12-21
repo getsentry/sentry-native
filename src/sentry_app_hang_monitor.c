@@ -379,11 +379,6 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     sentry_value_t event = attached
         ? sentry__app_hang_make_event(NULL, 0, hang_time_ms)
         : sentry__app_hang_make_event(g_first_ips, g_first_count, hang_time_ms);
-#        if SENTRY_HAS_THREAD_LIST
-    if (g_attach_all_threads) {
-        add_all_threads(event, tid);
-    }
-#        endif
     sentry__capture_event(event, NULL, hint);
 }
 
@@ -449,6 +444,13 @@ start_sampling(const sentry_options_t *options)
     }
     g_executable_name = main_executable_name();
     g_sampling = true;
+    if (g_attach_all_threads) {
+        // A flamegraph covers the whole hang, a walk of the other threads only
+        // the moment it is reported: the two cannot be lined up.
+        SENTRY_WARN("app-hang: attaching all threads is not supported in "
+                    "flamegraph mode, reporting the hung thread only");
+        g_attach_all_threads = false;
+    }
 }
 
 static void

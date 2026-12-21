@@ -3461,6 +3461,10 @@ SENTRY_EXPERIMENTAL_API uint64_t sentry_options_get_app_hang_timeout(
  * its stack is walked, so a capture takes longer when the process has many
  * threads. The number of walked threads and the total walk time are limited.
  *
+ * ALL applies to snapshot reports (`SENTRY_APP_HANG_MODE_SNAPSHOT`). In
+ * flamegraph mode the event covers the hung thread only, and ALL is ignored
+ * with a warning.
+ *
  * ALL is supported on Windows, Linux, Android and macOS. On other platforms,
  * including Xbox, it has no effect and a warning is logged.
  *
@@ -3489,6 +3493,9 @@ typedef enum {
      * `app_hang_timeout`, and attaches the merged samples to the event as
      * `flamegraph.json` (attachment type `event.flamegraph`). Sentry picks the
      * event's stack trace from it and shows it as a flamegraph.
+     *
+     * The event describes the hung thread only: other threads are not walked,
+     * even with `SENTRY_THREAD_STACKWALK_MODE_ALL`.
      *
      * Frames in the main executable are marked as in-app, as in the Cocoa SDK.
      */
