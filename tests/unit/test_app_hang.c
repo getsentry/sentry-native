@@ -827,7 +827,9 @@ SENTRY_TEST(app_hang_flamegraph_thread_exits)
     SKIP_TEST();
 #else
     // The watched thread exits: sampling stops and nothing is sent, even
-    // though the (fake) stackwalker would answer for it.
+    // though the (fake) stackwalker would answer for it. The thread may be
+    // sampled before it exits, if it is preempted past the 10 ms threshold:
+    // only the event tells whether the exit was noticed.
     flamegraph_result_t result;
     init_flamegraphs(&result, 100, 10, 10, fake_stackwalk);
 
@@ -836,7 +838,6 @@ SENTRY_TEST(app_hang_flamegraph_thread_exits)
     sentry__thread_join(t);
     sleep_ms(400);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
-    TEST_CHECK(sentry__atomic_fetch(&g_fake_stackwalks) == 0);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
