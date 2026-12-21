@@ -958,6 +958,11 @@ SENTRY_TEST(app_hang_thread_state)
     TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
     sentry__atomic_store(&g_plain_spinning, 0);
     sentry__thread_join(thread);
+    // The kernel removes the thread shortly after `pthread_join` returns.
+    for (int i = 0; i < 200 && sentry__thread_state(tid) != SENTRY_THREAD_GONE;
+        i++) {
+        sleep_ms(5);
+    }
     TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_GONE);
     sentry__thread_stackwalk_release();
 #elif defined(SENTRY_PLATFORM_WINDOWS)
