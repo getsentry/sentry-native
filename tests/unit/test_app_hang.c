@@ -491,6 +491,7 @@ typedef struct {
     long seen;
     long has_stacktrace;
     long has_flamegraph;
+    long has_threads;
     long flamegraph_samples;
     long in_app_frames;
     unsigned long long hang_ms;
@@ -540,6 +541,8 @@ flamegraph_before_send(sentry_value_t event, sentry_hint_t *hint, void *data)
         0);
     result->has_stacktrace
         = !sentry_value_is_null(sentry_value_get_by_key(exc, "stacktrace"));
+    result->has_threads
+        = !sentry_value_is_null(sentry_value_get_by_key(event, "threads"));
     sscanf(sentry_value_as_string(sentry_value_get_by_key(exc, "value")),
         "App hung for at least %llu ms.", &result->hang_ms);
     sentry_value_t attachments = sentry_hint_get_attachments(hint);
@@ -556,9 +559,10 @@ flamegraph_before_send(sentry_value_t event, sentry_hint_t *hint, void *data)
 }
 
 static void
-init_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
+init_flamegraphs_with_mode(flamegraph_result_t *result, uint64_t timeout_ms,
     uint64_t threshold_ms, uint64_t interval_ms,
-    sentry__app_hang_stackwalk_fn stackwalk)
+    sentry__app_hang_stackwalk_fn stackwalk,
+    sentry_thread_stackwalk_mode_t stackwalk_mode)
 {
     memset(result, 0, sizeof(*result));
     sentry__atomic_store(&g_fake_stackwalks, 0);
@@ -573,7 +577,17 @@ init_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
     sentry_options_set_app_hang_mode(options, SENTRY_APP_HANG_MODE_FLAMEGRAPH);
     sentry_options_set_app_hang_sampling_threshold(options, threshold_ms);
     sentry_options_set_app_hang_sampling_interval(options, interval_ms);
+    sentry_options_set_app_hang_thread_stackwalk_mode(options, stackwalk_mode);
     sentry_init(options);
+}
+
+static void
+init_flamegraphs(flamegraph_result_t *result, uint64_t timeout_ms,
+    uint64_t threshold_ms, uint64_t interval_ms,
+    sentry__app_hang_stackwalk_fn stackwalk)
+{
+    init_flamegraphs_with_mode(result, timeout_ms, threshold_ms, interval_ms,
+        stackwalk, SENTRY_THREAD_STACKWALK_MODE_SINGLE);
 }
 
 static void
@@ -627,6 +641,28 @@ SENTRY_TEST(app_hang_flamegraph_at_timeout)
     TEST_CHECK(result.hang_ms >= 100);
     // Not held back until the hang ends, which it never does.
     TEST_CHECK(result.hang_ms < 2000);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
+SENTRY_TEST(app_hang_flamegraph_ignores_all_threads)
+{
+#if !SENTRY_APP_HANG_CAN_SAMPLE
+    SKIP_TEST();
+#endif
+    // A flamegraph event describes the hung thread only: asking for all
+    // threads adds no `threads` list.
+    flamegraph_result_t result;
+    init_flamegraphs_with_mode(
+        &result, 100, 10, 10, fake_stackwalk, SENTRY_THREAD_STACKWALK_MODE_ALL);
+
+    sentry_app_hang_heartbeat();
+    wait_for_event(&result, 5000, false);
+
+    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 1);
+    TEST_CHECK(result.has_flamegraph);
+    TEST_CHECK(!result.has_threads);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
