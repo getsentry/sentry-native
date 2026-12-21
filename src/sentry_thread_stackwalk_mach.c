@@ -44,16 +44,53 @@ find_thread(task_t task, uint64_t target_tid, bool *listed)
     return target;
 }
 
+// The port of the thread looked up last. A hang samples the same thread over
+// and over: checking this port takes one kernel call, a scan one per thread.
+// Thread ids are never reused on macOS. Only the watchdog thread uses it.
+static uint64_t g_cached_tid = 0;
+static thread_t g_cached_port = MACH_PORT_NULL;
+
+// As `find_thread`, but the port stays owned by the cache: do not deallocate.
+static thread_t
+lookup_thread(task_t task, uint64_t tid, bool *listed)
+{
+    if (g_cached_port != MACH_PORT_NULL && g_cached_tid == tid) {
+        thread_identifier_info_data_t id_info;
+        mach_msg_type_number_t id_count = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(g_cached_port, THREAD_IDENTIFIER_INFO,
+                (thread_info_t)&id_info, &id_count)
+                == KERN_SUCCESS
+            && id_info.thread_id == tid) {
+            *listed = true;
+            return g_cached_port;
+        }
+        // Most likely exited: the scan below tells for sure.
+    }
+    sentry__thread_stackwalk_release();
+    const thread_t port = find_thread(task, tid, listed);
+    if (port != MACH_PORT_NULL) {
+        g_cached_tid = tid;
+        g_cached_port = port;
+    }
+    return port;
+}
+
+void
+sentry__thread_stackwalk_release(void)
+{
+    if (g_cached_port != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), g_cached_port);
+        g_cached_port = MACH_PORT_NULL;
+    }
+}
+
 sentry_thread_state_t
 sentry__thread_state(uint64_t tid)
 {
-    const task_t task = mach_task_self();
     bool listed = false;
-    const thread_t thread = find_thread(task, tid, &listed);
-    if (thread == MACH_PORT_NULL) {
+    if (lookup_thread(mach_task_self(), tid, &listed) == MACH_PORT_NULL) {
         return listed ? SENTRY_THREAD_GONE : SENTRY_THREAD_RUNNABLE;
     }
-    mach_port_deallocate(task, thread);
     return SENTRY_THREAD_RUNNABLE;
 }
 
@@ -65,7 +102,7 @@ sentry__thread_stackwalk(
     (void)timeout_ms;
     const task_t task = mach_task_self();
     bool listed = false;
-    const thread_t target = find_thread(task, target_tid, &listed);
+    const thread_t target = lookup_thread(task, target_tid, &listed);
     if (target == MACH_PORT_NULL) {
         return 0;
     }
@@ -102,7 +139,6 @@ sentry__thread_stackwalk(
         }
         thread_resume(target); // ALWAYS resume
     }
-    mach_port_deallocate(task, target);
     if (suspended != KERN_SUCCESS) {
         SENTRY_DEBUGF("app-hang: thread_suspend failed: %d", suspended);
     } else if (kr != KERN_SUCCESS) {

@@ -3,6 +3,7 @@
 #include "sentry_alloc.h"
 #include "sentry_json.h"
 #include "sentry_logger.h"
+#include "sentry_path.h"
 #include "sentry_string.h"
 #include "sentry_value.h"
 
@@ -39,7 +40,8 @@ struct sentry_app_hang_flamegraph_s {
     // Distinct frame addresses, in the order they were first seen.
     uint64_t *frames;
     flamegraph_node_t *nodes;
-    // Open-addressing hash table from address to frame index, or NONE.
+    // Open-addressing hash table from address to frame index + 1, or 0 when
+    // empty, so the zeroed pages of a new mapping need no reset.
     uint32_t *slots;
     uint32_t slot_mask;
     uint32_t max_frames;
@@ -61,7 +63,8 @@ map_memory(size_t size)
         NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return ptr == MAP_FAILED ? NULL : ptr;
 #else
-    return sentry_malloc(size);
+    // Zeroed, as the slots need: mapped pages already are.
+    return sentry__calloc(1, size);
 #endif
 }
 
@@ -146,8 +149,12 @@ sentry__app_hang_flamegraph_clear(sentry_app_hang_flamegraph_t *fg)
         return;
     }
     // Only the slots must be reset: frames and nodes are written before they
-    // are read.
-    memset(fg->slots, 0xff, ((size_t)fg->slot_mask + 1) * sizeof(uint32_t));
+    // are read. Slots are only written when a frame is added, so with no
+    // frames they are still zero, and an unused flamegraph's pages are never
+    // touched.
+    if (fg->frame_count > 0) {
+        memset(fg->slots, 0, ((size_t)fg->slot_mask + 1) * sizeof(uint32_t));
+    }
     fg->frame_count = 0;
     fg->node_count = 0;
     fg->first_root = NONE;
@@ -160,7 +167,7 @@ slot_of(const sentry_app_hang_flamegraph_t *fg, uint64_t addr)
 {
     uint32_t slot
         = (uint32_t)((addr * FIBONACCI_HASH_64) >> 32) & fg->slot_mask;
-    while (fg->slots[slot] != NONE && fg->frames[fg->slots[slot]] != addr) {
+    while (fg->slots[slot] != 0 && fg->frames[fg->slots[slot] - 1] != addr) {
         slot = (slot + 1) & fg->slot_mask;
     }
     return slot;
@@ -172,7 +179,8 @@ static uint32_t
 child_for(sentry_app_hang_flamegraph_t *fg, uint32_t parent, uint64_t addr)
 {
     const uint32_t slot = slot_of(fg, addr);
-    uint32_t frame = fg->slots[slot];
+    // An empty slot (0) wraps to NONE.
+    uint32_t frame = fg->slots[slot] - 1;
     uint32_t *link
         = parent == NONE ? &fg->first_root : &fg->nodes[parent].first_child;
     if (frame != NONE) {
@@ -191,7 +199,7 @@ child_for(sentry_app_hang_flamegraph_t *fg, uint32_t parent, uint64_t addr)
     if (frame == NONE) {
         frame = fg->frame_count++;
         fg->frames[frame] = addr;
-        fg->slots[slot] = frame;
+        fg->slots[slot] = frame + 1;
     }
     const uint32_t node = fg->node_count++;
     fg->nodes[node].frame = frame;
@@ -262,45 +270,6 @@ typedef struct {
     bool used;
 } module_range_t;
 
-static uint64_t
-value_as_size(sentry_value_t value)
-{
-    switch (sentry_value_get_type(value)) {
-    case SENTRY_VALUE_TYPE_INT32:
-        // Module finders store sizes up to 4 GiB as int32.
-        return (uint32_t)sentry_value_as_int32(value);
-    case SENTRY_VALUE_TYPE_INT64: {
-        const int64_t size = sentry_value_as_int64(value);
-        return size > 0 ? (uint64_t)size : 0;
-    }
-    case SENTRY_VALUE_TYPE_UINT64:
-        return sentry_value_as_uint64(value);
-    case SENTRY_VALUE_TYPE_DOUBLE: {
-        const double size = sentry_value_as_double(value);
-        return size > 0 ? (uint64_t)size : 0;
-    }
-    case SENTRY_VALUE_TYPE_NULL:
-    case SENTRY_VALUE_TYPE_BOOL:
-    case SENTRY_VALUE_TYPE_STRING:
-    case SENTRY_VALUE_TYPE_LIST:
-    case SENTRY_VALUE_TYPE_OBJECT:
-    default:
-        return 0;
-    }
-}
-
-static const char *
-file_name(const char *path)
-{
-    const char *name = path;
-    for (const char *c = path; *c; c++) {
-        if (*c == '/' || *c == '\\') {
-            name = c + 1;
-        }
-    }
-    return name;
-}
-
 // ASCII only, unlike `tolower`, which depends on the locale.
 static char
 ascii_lower(char c)
@@ -309,27 +278,20 @@ ascii_lower(char c)
 }
 
 static bool
-starts_with_ignore_case(const char *s, const char *prefix)
+equals_ignore_case(const char *a, const char *b)
 {
-    for (; *prefix; s++, prefix++) {
-        if (!*s || ascii_lower(*s) != ascii_lower(*prefix)) {
+    for (; *a && *b; a++, b++) {
+        if (ascii_lower(*a) != ascii_lower(*b)) {
             return false;
         }
     }
-    return true;
+    return *a == *b;
 }
 
-static bool
-is_in_app(const char *path, const char *const *includes, size_t count)
+bool
+sentry__app_hang_module_has_debug_id(sentry_value_t module)
 {
-    const char *name = file_name(path);
-    for (size_t i = 0; i < count; i++) {
-        if (includes[i] && includes[i][0]
-            && starts_with_ignore_case(name, includes[i])) {
-            return true;
-        }
-    }
-    return false;
+    return !sentry_value_is_null(sentry_value_get_by_key(module, "debug_id"));
 }
 
 static int
@@ -342,8 +304,8 @@ compare_modules(const void *a, const void *b)
 
 // Collects the modules with a known address range, sorted by start address.
 static module_range_t *
-collect_modules(sentry_value_t modules, const char *const *in_app_includes,
-    size_t in_app_include_count, size_t *count_out)
+collect_modules(
+    sentry_value_t modules, const char *executable_name, size_t *count_out)
 {
     *count_out = 0;
     const size_t len = sentry_value_get_type(modules) == SENTRY_VALUE_TYPE_LIST
@@ -361,8 +323,9 @@ collect_modules(sentry_value_t modules, const char *const *in_app_includes,
         sentry_value_t module = sentry_value_get_by_index(modules, i);
         const char *addr = sentry_value_as_string(
             sentry_value_get_by_key(module, "image_addr"));
-        const uint64_t size
-            = value_as_size(sentry_value_get_by_key(module, "image_size"));
+        // Module finders store sizes up to 4 GiB as int32.
+        const uint64_t size = (uint32_t)sentry_value_as_int32(
+            sentry_value_get_by_key(module, "image_size"));
         if (!addr[0] || size == 0) {
             continue;
         }
@@ -371,11 +334,12 @@ collect_modules(sentry_value_t modules, const char *const *in_app_includes,
             sentry_value_get_by_key(module, "code_file"));
         module_range_t *range = &ranges[count++];
         range->start = start;
-        range->end = start + size;
+        range->end = size > UINT64_MAX - start ? UINT64_MAX : start + size;
         range->value = module;
         range->path = path[0] ? path : NULL;
-        range->in_app = range->path
-            && is_in_app(range->path, in_app_includes, in_app_include_count);
+        range->in_app = range->path && executable_name
+            && equals_ignore_case(
+                sentry__path_filename_from_str(range->path), executable_name);
         range->used = false;
     }
     qsort(ranges, count, sizeof(module_range_t), compare_modules);
@@ -416,8 +380,7 @@ write_siblings(sentry_jsonwriter_t *jw, const sentry_app_hang_flamegraph_t *fg,
 
 char *
 sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
-    uint64_t thread_id, sentry_value_t modules,
-    const char *const *in_app_includes, size_t in_app_include_count,
+    uint64_t thread_id, sentry_value_t modules, const char *executable_name,
     size_t *len_out)
 {
     if (len_out) {
@@ -427,8 +390,8 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
         return NULL;
     }
     size_t module_count = 0;
-    module_range_t *ranges = collect_modules(
-        modules, in_app_includes, in_app_include_count, &module_count);
+    module_range_t *ranges
+        = collect_modules(modules, executable_name, &module_count);
 
     sentry_jsonwriter_t *jw = sentry__jsonwriter_new_sb(NULL);
     if (!jw) {
@@ -457,7 +420,7 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
                 sentry__jsonwriter_write_key(jw, "package");
                 sentry__jsonwriter_write_str(jw, module->path);
             }
-            if (in_app_include_count > 0) {
+            if (executable_name) {
                 sentry__jsonwriter_write_key(jw, "in_app");
                 sentry__jsonwriter_write_bool(jw, module->in_app);
             }
@@ -503,7 +466,8 @@ sentry__app_hang_flamegraph_to_json(const sentry_app_hang_flamegraph_t *fg,
     sentry__jsonwriter_write_key(jw, "images");
     sentry__jsonwriter_write_list_start(jw);
     for (size_t i = 0; i < module_count; i++) {
-        if (ranges[i].used) {
+        if (ranges[i].used
+            && sentry__app_hang_module_has_debug_id(ranges[i].value)) {
             sentry__jsonwriter_write_value(jw, ranges[i].value);
         }
     }

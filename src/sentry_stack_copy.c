@@ -17,6 +17,11 @@ sentry__stack_copy(sentry_stack_copy_t *out, void *buffer, size_t capacity,
         size = capacity;
     }
     size &= ~(size_t)(sizeof(uintptr_t) - 1);
+    if (size == 0) {
+        // Less than a word: an empty copy would leave the walk on the live
+        // stack.
+        return false;
+    }
     memcpy(buffer, (const void *)start, size);
     out->original = start;
     out->copy = (uintptr_t)buffer;

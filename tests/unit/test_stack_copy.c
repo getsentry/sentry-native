@@ -95,9 +95,11 @@ SENTRY_TEST(stack_copy_aligns_the_stack_pointer)
     TEST_CHECK(copy.original == (uintptr_t)&stack[2]);
     TEST_CHECK_INT_EQUAL(copy.size, (WORDS - 2) * sizeof(uintptr_t));
 
-    // Nothing to copy, or no room.
+    // Nothing to copy, less than a word, or no room.
     TEST_CHECK(!sentry__stack_copy(&copy, buffer, sizeof(buffer),
         (uintptr_t)&stack[4], (uintptr_t)&stack[4]));
+    TEST_CHECK(!sentry__stack_copy(&copy, buffer, sizeof(buffer),
+        (uintptr_t)&stack[4], (uintptr_t)&stack[4] + sizeof(uintptr_t) - 1));
     TEST_CHECK(!sentry__stack_copy(
         &copy, buffer, 0, (uintptr_t)&stack[0], (uintptr_t)&stack[WORDS]));
 }

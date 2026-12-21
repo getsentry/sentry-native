@@ -16,12 +16,24 @@
 #    include <string.h>
 #endif
 #ifdef SENTRY_PLATFORM_LINUX
+#    include <fcntl.h>
+#    include <stdlib.h>
 #    include <sys/syscall.h>
 #    include <sys/uio.h>
 #    include <unistd.h>
 #endif
 #ifdef SENTRY_PLATFORM_ANDROID
 #    include <sys/system_properties.h>
+#endif
+#ifdef SENTRY_PLATFORM_MACOS
+#    include <libproc.h>
+#    include <mach/mach.h>
+#    include <sys/sysctl.h>
+#    include <unistd.h>
+#endif
+#ifdef SENTRY_PLATFORM_WINDOWS
+#    define PSAPI_VERSION 2
+#    include <psapi.h>
 #endif
 
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
@@ -536,7 +548,6 @@ make_wine_context(sentry__wine_get_version_t wine_get_version,
         context, "name", sentry_value_new_string(runtime_name));
     sentry_value_set_by_key(
         context, "version", sentry_value_new_string(runtime_version));
-    sentry_value_freeze(context);
     return context;
 }
 
@@ -635,7 +646,6 @@ get_wine_host_os_context(void)
         }
     }
 
-    sentry_value_freeze(os);
     return os;
 }
 
@@ -669,7 +679,6 @@ sentry__get_os_context(void)
         os_ver.dwMinorVersion, os_ver.dwBuildNumber);
     sentry_value_set_by_key(os, "version", sentry_value_new_string(buf));
 
-    sentry_value_freeze(os);
     return os;
 #        pragma warning(pop)
 #    else
@@ -700,7 +709,6 @@ sentry__get_os_context(void)
     }
 
     if (at_least_one_key_successful) {
-        sentry_value_freeze(os);
         return os;
     }
 
@@ -1126,6 +1134,219 @@ sentry__get_device_context(void)
     sentry_value_t device = sentry_value_new_object();
     sentry_value_set_by_key(device, "arch", sentry_value_new_string(arch));
     return device;
+}
+
+#if defined(SENTRY_PLATFORM_NX) || defined(SENTRY_PLATFORM_PS)                 \
+    || defined(SENTRY_PLATFORM_XBOX)
+
+// sentry__get_memory_context() is defined in a downstream SDK.
+
+#elif defined(SENTRY_PLATFORM_WINDOWS) || defined(SENTRY_PLATFORM_MACOS)       \
+    || defined(SENTRY_PLATFORM_LINUX)
+
+static void
+set_context_value(
+    sentry_value_t contexts, const char *name, const char *key, uint64_t value)
+{
+    sentry_value_t context = sentry_value_get_by_key(contexts, name);
+    if (sentry_value_is_null(context)) {
+        context = sentry_value_new_object();
+        if (sentry_value_set_by_key(contexts, name, context) != 0) {
+            return;
+        }
+    }
+    sentry_value_set_by_key(context, key, sentry_value_new_uint64(value));
+}
+
+#    if defined(SENTRY_PLATFORM_WINDOWS)
+
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
+{
+    sentry_value_t contexts = sentry_value_new_object();
+
+    HANDLE process = pid
+        ? OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid)
+        : GetCurrentProcess();
+    PROCESS_MEMORY_COUNTERS counters;
+    if (process && GetProcessMemoryInfo(process, &counters, sizeof(counters))) {
+        set_context_value(
+            contexts, "app", "app_memory", counters.WorkingSetSize);
+    }
+    if (pid && process) {
+        CloseHandle(process);
+    }
+
+    MEMORYSTATUSEX status;
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        set_context_value(
+            contexts, "device", "memory_size", status.ullTotalPhys);
+        set_context_value(
+            contexts, "device", "free_memory", status.ullAvailPhys);
+    }
+    return contexts;
+}
+
+#    elif defined(SENTRY_PLATFORM_MACOS)
+
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
+{
+    sentry_value_t contexts = sentry_value_new_object();
+
+    struct rusage_info_v0 rusage;
+    if (proc_pid_rusage(
+            pid ? (int)pid : getpid(), RUSAGE_INFO_V0, (rusage_info_t *)&rusage)
+        == 0) {
+        set_context_value(
+            contexts, "app", "app_memory", rusage.ri_phys_footprint);
+    }
+
+    uint64_t memory_size = 0;
+    size_t len = sizeof(memory_size);
+    if (sysctlbyname("hw.memsize", &memory_size, &len, NULL, 0) == 0) {
+        set_context_value(contexts, "device", "memory_size", memory_size);
+    }
+
+    mach_port_t host = mach_host_self();
+    vm_size_t page_size = 0;
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_page_size(host, &page_size) == KERN_SUCCESS
+        && host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count)
+            == KERN_SUCCESS) {
+        // Report available memory as on Linux and Windows: physical memory
+        // minus app, wired and compressed memory, as in Activity Monitor.
+        // sentry-cocoa reports unused pages instead, which stay close to zero
+        // because macOS fills spare memory with file cache.
+        uint64_t used = ((uint64_t)vm.internal_page_count - vm.purgeable_count
+                            + vm.wire_count + vm.compressor_page_count)
+            * page_size;
+        if (memory_size) {
+            set_context_value(contexts, "device", "free_memory",
+                memory_size > used ? memory_size - used : 0);
+        }
+    }
+    mach_port_deallocate(mach_task_self(), host);
+    return contexts;
+}
+
+#    elif defined(SENTRY_PLATFORM_LINUX)
+
+static bool
+parse_proc_kib(const char *text, const char *key, uint64_t *value)
+{
+    const char *found = strstr(text, key);
+    if (!found) {
+        return false;
+    }
+    *value = strtoull(found + strlen(key), NULL, 10) * 1024;
+    return true;
+}
+
+static bool
+parse_statm_resident(const char *statm, uint64_t *resident)
+{
+    char *start;
+    strtoull(statm, &start, 10);
+    char *end;
+    *resident = strtoull(start, &end, 10);
+    return end != start;
+}
+
+// open/read without stdio, because inproc may call this in a signal handler
+static void
+read_proc_file(const char *path, char *buf, size_t size)
+{
+    buf[0] = '\0';
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return;
+    }
+    ssize_t len = read(fd, buf, size - 1);
+    close(fd);
+    if (len > 0) {
+        buf[len] = '\0';
+    }
+}
+
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
+{
+    sentry_value_t contexts = sentry_value_new_object();
+    char buf[4096];
+    uint64_t value;
+
+    // statm is cheaper to read than status
+    char path[32] = "/proc/self/statm";
+    if (pid) {
+        snprintf(path, sizeof(path), "/proc/%u/statm", pid);
+    }
+    read_proc_file(path, buf, sizeof(buf));
+    if (parse_statm_resident(buf, &value)) {
+        set_context_value(
+            contexts, "app", "app_memory", value * (uint64_t)getpagesize());
+    }
+
+#        if defined(SENTRY_PLATFORM_ANDROID)
+    // The Android SDK provides the device context for inproc/outbox events.
+    if (!pid) {
+        return contexts;
+    }
+#        endif
+
+    read_proc_file("/proc/meminfo", buf, sizeof(buf));
+    if (parse_proc_kib(buf, "MemTotal:", &value)) {
+        set_context_value(contexts, "device", "memory_size", value);
+    }
+    // MemAvailable requires Linux 3.14
+    if (parse_proc_kib(buf, "MemAvailable:", &value)
+        || parse_proc_kib(buf, "MemFree:", &value)) {
+        set_context_value(contexts, "device", "free_memory", value);
+    }
+    return contexts;
+}
+
+#    endif
+
+#else
+
+sentry_value_t
+sentry__get_memory_context(uint32_t pid)
+{
+    (void)pid;
+    return sentry_value_new_object();
+}
+
+#endif
+
+sentry_value_t
+sentry__build_contexts(void)
+{
+    sentry_value_t contexts = sentry_value_new_object();
+
+    sentry_value_t os = sentry__get_os_context();
+    if (!sentry_value_is_null(os)) {
+        sentry_value_set_by_key(contexts, "os", os);
+    }
+
+    // The Android SDK provides the device context.
+#ifndef SENTRY_PLATFORM_ANDROID
+    sentry_value_t device = sentry__get_device_context();
+    if (!sentry_value_is_null(device)) {
+        sentry_value_set_by_key(contexts, "device", device);
+    }
+#endif
+
+#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)
+    sentry_value_t wine = sentry__get_wine_context();
+    if (!sentry_value_is_null(wine)) {
+        sentry_value_set_by_key(contexts, "wine", wine);
+    }
+#endif
+
+    return contexts;
 }
 
 sentry_value_t

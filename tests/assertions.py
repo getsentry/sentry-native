@@ -470,6 +470,7 @@ def assert_breakpad_crash(envelope):
         "level": "fatal",
     }
     assert_matches(event, expected)
+    assert_memory_context(event)
 
 
 def assert_exception(envelope):
@@ -498,7 +499,7 @@ def assert_native_crash(envelope, exception_code=None):
     assert event["event_id"]
     assert_matches(event, {"level": "fatal"})
 
-    exc = event["exception"]["values"][0]
+    exc = event["exception"]["values"][-1]
     assert exc["mechanism"]["type"] == "signalhandler"
     assert exc["mechanism"]["handled"] is False
     if exception_code is not None:
@@ -543,6 +544,9 @@ def assert_crash_hint_attachments(envelope, callback):
         )
     )
     assert snapshot["level"] == "fatal"
+    assert snapshot["contexts"]["os"]["name"]
+    if not is_android:
+        assert_memory_context(snapshot)
     return snapshot
 
 
@@ -941,3 +945,9 @@ def assert_crash_stack(event):
     # ARM32 frame-pointer fallback can provide only the faulting instruction
     if "pc" not in registers or "x0" in registers:
         assert len(ips) > 1
+
+
+def assert_memory_context(event):
+    device = event["contexts"]["device"]
+    assert 0 < device["free_memory"] <= device["memory_size"]
+    assert event["contexts"]["app"]["app_memory"] > 0

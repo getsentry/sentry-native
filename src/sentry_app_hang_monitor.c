@@ -6,6 +6,7 @@
 #include "sentry_core.h"
 #include "sentry_logger.h"
 #include "sentry_options.h"
+#include "sentry_path.h"
 #include "sentry_string.h"
 #include "sentry_sync.h"
 #include "sentry_thread_stackwalk.h"
@@ -14,16 +15,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#if SENTRY_APP_HANG_CAN_SAMPLE
-#    if defined(SENTRY_PLATFORM_MACOS)
-#        include <mach-o/dyld.h>
-#        include <pthread.h>
-#        include <signal.h>
-#    elif defined(SENTRY_PLATFORM_WINDOWS)
-#        include <windows.h>
-#    else
-#        include <unistd.h>
-#    endif
+#if SENTRY_APP_HANG_CAN_SAMPLE && defined(SENTRY_PLATFORM_MACOS)
+#    include <pthread.h>
+#    include <signal.h>
 #endif
 
 sentry_value_t
@@ -58,7 +52,31 @@ sentry__app_hang_make_event(void **ips, size_t frame_count, uint64_t freeze_ms)
     }
 
     sentry_event_add_exception(event, exc);
+
+    sentry_value_t modules = sentry_get_modules_list();
+    if (!sentry_value_is_null(modules)) {
+        sentry_value_set_by_key(
+            event, "debug_meta", sentry__app_hang_make_debug_meta(modules));
+        sentry_value_decref(modules);
+    }
     return event;
+}
+
+sentry_value_t
+sentry__app_hang_make_debug_meta(sentry_value_t modules)
+{
+    sentry_value_t images = sentry_value_new_list();
+    const size_t count = sentry_value_get_length(modules);
+    for (size_t i = 0; i < count; i++) {
+        sentry_value_t module = sentry_value_get_by_index(modules, i);
+        if (sentry__app_hang_module_has_debug_id(module)) {
+            sentry_value_append(images, sentry_value_incref(module));
+        }
+    }
+    sentry_value_freeze(images);
+    sentry_value_t debug_meta = sentry_value_new_object();
+    sentry_value_set_by_key(debug_meta, "images", images);
+    return debug_meta;
 }
 
 static sentry__app_hang_stackwalk_fn g_stackwalk_override = NULL;
@@ -163,10 +181,12 @@ add_all_threads(sentry_value_t event, uint64_t hung_tid)
         const uint64_t now = sentry__monotonic_time();
         if (now < deadline) {
             const uint64_t remaining = deadline - now;
-            size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
-                remaining < SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS
-                    ? remaining
-                    : SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS);
+            size_t n = sentry__thread_state(tid) == SENTRY_THREAD_SIGNAL_PENDING
+                ? 0
+                : stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
+                      remaining < SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS
+                          ? remaining
+                          : SENTRY_APP_HANG_OTHER_THREAD_TIMEOUT_MS);
             if (n > 0) {
                 sentry_value_set_stacktrace(thread, ips, n);
                 walked++;
@@ -184,8 +204,10 @@ static bool
 app_hang_capture(uint64_t hang_time_ms, uint64_t tid)
 {
     void *ips[SENTRY_APP_HANG_MAX_FRAMES];
-    size_t n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
-        SENTRY_APP_HANG_HUNG_THREAD_TIMEOUT_MS);
+    size_t n = sentry__thread_state(tid) == SENTRY_THREAD_SIGNAL_PENDING
+        ? 0
+        : stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
+              SENTRY_APP_HANG_HUNG_THREAD_TIMEOUT_MS);
     if (n == 0) {
         SENTRY_DEBUG("app-hang: no frames sampled, skipping event");
         return false;
@@ -206,8 +228,7 @@ static bool g_sampling = false;
 static uint64_t g_threshold_ms = 0;
 static uint64_t g_interval_ms = 0;
 static sentry_app_hang_flamegraph_t *g_flamegraph = NULL;
-// Frames in the main executable are in-app, as in the Cocoa SDK. Sentry's
-// stack trace rules decide the rest.
+// Frames in the main executable are in-app, as in the Cocoa SDK.
 static char *g_executable_name = NULL;
 // The first sample of a hang: the event's stack trace if the flamegraph
 // cannot be written.
@@ -217,36 +238,10 @@ static size_t g_first_count = 0;
 static char *
 main_executable_name(void)
 {
-#        if defined(SENTRY_PLATFORM_WINDOWS)
-    wchar_t wpath[MAX_PATH];
-    const DWORD wlen = GetModuleFileNameW(NULL, wpath, MAX_PATH);
-    if (wlen == 0 || wlen >= MAX_PATH) {
-        return NULL;
-    }
-    const wchar_t *wname = wpath;
-    for (const wchar_t *c = wpath; *c; c++) {
-        if (*c == L'\\' || *c == L'/') {
-            wname = c + 1;
-        }
-    }
-    return sentry__string_from_wstr(wname);
-#        else
-    char path[4096];
-#            if defined(SENTRY_PLATFORM_MACOS)
-    uint32_t size = sizeof(path);
-    if (_NSGetExecutablePath(path, &size) != 0) {
-        return NULL;
-    }
-#            else
-    const ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
-    if (len <= 0) {
-        return NULL;
-    }
-    path[len] = '\0';
-#            endif
-    const char *slash = strrchr(path, '/');
-    return sentry__string_clone(slash ? slash + 1 : path);
-#        endif
+    sentry_path_t *exe = sentry__path_current_exe();
+    char *name = exe ? sentry__string_clone(sentry__path_filename(exe)) : NULL;
+    sentry__path_free(exe);
+    return name;
 }
 
 typedef enum {
@@ -285,7 +280,9 @@ sample_hang(uint64_t hb, uint64_t tid)
         case SENTRY_THREAD_GONE:
             return SAMPLING_THREAD_GONE;
         case SENTRY_THREAD_UNINTERRUPTIBLE:
-            // The sample's signal would only arrive when the wait ends.
+        case SENTRY_THREAD_SIGNAL_PENDING:
+            // A new sample's signal would only arrive when the wait ends, or
+            // behind the one still pending.
             break;
         case SENTRY_THREAD_RUNNABLE:
             n = stackwalk_thread(tid, ips, SENTRY_APP_HANG_MAX_FRAMES,
@@ -349,9 +346,8 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
     }
     sentry_value_t modules = sentry_get_modules_list();
     size_t len = 0;
-    char *json = sentry__app_hang_flamegraph_to_json(g_flamegraph, tid, modules,
-        (const char *const *)&g_executable_name, g_executable_name ? 1 : 0,
-        &len);
+    char *json = sentry__app_hang_flamegraph_to_json(
+        g_flamegraph, tid, modules, g_executable_name, &len);
     sentry_value_decref(modules);
     SENTRY_DEBUGF("app-hang: %zu samples, %zu nodes, %zu frames%s",
         sentry__app_hang_flamegraph_sample_count(g_flamegraph),
@@ -474,15 +470,20 @@ next_wait_ms(uint64_t last_fired_hb)
     if (g_sampling && !sentry__app_hang_is_paused()) {
         // Wake up when sampling should start, not up to a poll interval later.
         const uint64_t hb = sentry__app_hang_current_latch().last_heartbeat_ms;
-        if (hb != 0 && hb != last_fired_hb) {
-            const uint64_t start_at = add_ms(hb, g_threshold_ms);
-            const uint64_t now = sentry__monotonic_time();
-            if (start_at <= now) {
-                return 1;
-            }
-            if (start_at - now < SENTRY_APP_HANG_POLL_MS) {
-                return start_at - now;
-            }
+        if (hb == 0 || hb == last_fired_hb) {
+            // No heartbeat yet, or this freeze is already reported: a new
+            // heartbeat must be seen before its sampling is due to start.
+            return g_threshold_ms < SENTRY_APP_HANG_POLL_MS
+                ? g_threshold_ms
+                : SENTRY_APP_HANG_POLL_MS;
+        }
+        const uint64_t start_at = add_ms(hb, g_threshold_ms);
+        const uint64_t now = sentry__monotonic_time();
+        if (start_at <= now) {
+            return 1;
+        }
+        if (start_at - now < SENTRY_APP_HANG_POLL_MS) {
+            return start_at - now;
         }
     }
 #    else
@@ -524,6 +525,13 @@ worker(void *arg)
         if (!sentry__app_hang_is_active()) {
             break;
         }
+#    if defined(SENTRY_PLATFORM_WINDOWS)
+        const uint64_t watched_tid
+            = sentry__app_hang_current_latch().target_tid;
+        if (watched_tid) {
+            sentry__thread_stackwalk_pin(watched_tid);
+        }
+#    endif
         if (sentry__app_hang_is_paused()) {
             continue;
         }
@@ -558,6 +566,9 @@ worker(void *arg)
             }
         }
     }
+#    if defined(SENTRY_PLATFORM_MACOS) || defined(SENTRY_PLATFORM_WINDOWS)
+    sentry__thread_stackwalk_release();
+#    endif
     return 0;
 }
 

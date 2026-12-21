@@ -17,6 +17,7 @@
 #include "sentry_envelope.h"
 #include "sentry_hint.h"
 #include "sentry_options.h"
+#include "sentry_os.h"
 #include "sentry_path.h"
 #include "sentry_process.h"
 #include "sentry_random.h"
@@ -106,16 +107,6 @@ warn_offline_mode_without_retry(const sentry_options_t *options)
 }
 
 static void
-flush_scope(sentry_scope_t *scope)
-{
-    sentry_options_t *options = sentry__options_incref(scope->state);
-    if (options && options->backend && options->backend->flush_scope_func) {
-        options->backend->flush_scope_func(options->backend, options);
-    }
-    sentry_options_free(options);
-}
-
-static void
 update_session_user(void *data, sentry_value_t user)
 {
     sentry_scope_t *scope = data;
@@ -166,7 +157,6 @@ unregister_scope_observer(sentry_scope_t *scope)
     }
     sentry__mutex_lock(&scope->observers_lock);
     sentry_options_t *options = scope->state;
-    sentry__scope_set_flush_func(scope, NULL);
     sentry__scope_remove_observer(scope, g_scope_observer);
     g_scope_observer = NULL;
     sentry__scope_set_state(scope, NULL);
@@ -374,7 +364,6 @@ sentry_init(sentry_options_t *options)
     // *after* setting the global options, register integrations and trigger a
     // scope and consent flush, since at least crashpad needs that.
     SENTRY_WITH_SCOPE_MUT (scope) {
-        sentry__scope_set_flush_func(scope, flush_scope);
         register_integrations(scope, options);
         sentry__scope_flush(scope);
     }
@@ -794,6 +783,18 @@ static
         || ((double)rnd / (double)UINT64_MAX) <= probability;
 }
 
+static void
+sentry__event_merge_contexts(sentry_value_t event, sentry_value_t contexts)
+{
+    sentry_value_t event_contexts = sentry_value_get_by_key(event, "contexts");
+    if (sentry_value_is_null(event_contexts)) {
+        sentry_value_set_by_key(event, "contexts", contexts);
+    } else {
+        sentry__value_merge_objects(event_contexts, contexts);
+        sentry_value_decref(contexts);
+    }
+}
+
 sentry_uuid_t
 sentry__capture_event(
     sentry_value_t event, sentry_scope_t *local_scope, sentry_hint_t *hint)
@@ -821,6 +822,7 @@ sentry__capture_event(
             if (options->attach_stacktrace) {
                 attach_current_stacktrace(event);
             }
+            sentry__event_merge_contexts(event, sentry__get_memory_context(0));
             event = sentry__prepare_event(options, event, local_scope);
             sentry_value_t attachments = prepare_attachments(hint, local_scope);
             event = sentry__invoke_before_send(options, event, hint);
@@ -963,6 +965,16 @@ sentry__event_ensure_modules(sentry_value_t event)
             sentry_value_set_by_key(event, "debug_meta", debug_meta);
         }
     }
+}
+
+void
+sentry__event_ensure_contexts(sentry_value_t event, uint32_t pid)
+{
+    sentry_value_t contexts = sentry__get_memory_context(pid);
+    sentry_value_t defaults = sentry__build_contexts();
+    sentry__value_merge_objects(contexts, defaults);
+    sentry_value_decref(defaults);
+    sentry__event_merge_contexts(event, contexts);
 }
 
 sentry_value_t
@@ -2196,6 +2208,7 @@ capture_minidump(sentry_path_t *dump_path)
             event, "level", sentry__value_new_level(SENTRY_LEVEL_FATAL));
         sentry_hint_t hint;
         sentry__hint_init(&hint);
+        sentry__event_merge_contexts(event, sentry__get_memory_context(0));
         event = sentry__prepare_event(options, event, NULL);
         event = sentry__invoke_before_send(options, event, &hint);
         sentry_envelope_t *envelope = sentry__enclose_event(

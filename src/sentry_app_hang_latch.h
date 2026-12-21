@@ -30,5 +30,6 @@ bool sentry__app_hang_is_paused(void);
 
 sentry_value_t sentry__app_hang_make_event(
     void **ips, size_t frame_count, uint64_t freeze_ms);
+sentry_value_t sentry__app_hang_make_debug_meta(sentry_value_t modules);
 
 #endif

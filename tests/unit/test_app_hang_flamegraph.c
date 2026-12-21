@@ -8,11 +8,11 @@
 
 static sentry_value_t
 flamegraph_value(const sentry_app_hang_flamegraph_t *fg, uint64_t thread_id,
-    sentry_value_t modules, const char *const *includes, size_t include_count)
+    sentry_value_t modules, const char *executable_name)
 {
     size_t len = 0;
     char *json = sentry__app_hang_flamegraph_to_json(
-        fg, thread_id, modules, includes, include_count, &len);
+        fg, thread_id, modules, executable_name, &len);
     if (!json) {
         return sentry_value_new_null();
     }
@@ -109,7 +109,7 @@ SENTRY_TEST(app_hang_flamegraph_invalid_limits)
     sentry__app_hang_flamegraph_clear(NULL);
     sentry__app_hang_flamegraph_add_sample(NULL, NULL, 0);
     TEST_CHECK(!sentry__app_hang_flamegraph_to_json(
-        NULL, 1, sentry_value_new_null(), NULL, 0, NULL));
+        NULL, 1, sentry_value_new_null(), NULL, NULL));
 }
 
 SENTRY_TEST(app_hang_flamegraph_merges_samples)
@@ -130,7 +130,7 @@ SENTRY_TEST(app_hang_flamegraph_merges_samples)
     TEST_CHECK(!sentry__app_hang_flamegraph_is_truncated(fg));
 
     sentry_value_t graph
-        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL);
     check_valid(graph);
     TEST_CHECK_INT_EQUAL(sentry_value_get_length(roots(graph)), 1);
     sentry_value_t main_node = find_node(graph, roots(graph), "0x3001");
@@ -159,7 +159,7 @@ SENTRY_TEST(app_hang_flamegraph_recursion)
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_frame_count(fg), 1);
 
     sentry_value_t graph
-        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL);
     check_valid(graph);
     sentry_value_decref(graph);
     sentry__app_hang_flamegraph_free(fg);
@@ -178,7 +178,7 @@ SENTRY_TEST(app_hang_flamegraph_ignores_empty_samples)
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_sample_count(fg), 0);
     size_t len = 1;
     TEST_CHECK(!sentry__app_hang_flamegraph_to_json(
-        fg, 1, sentry_value_new_null(), NULL, 0, &len));
+        fg, 1, sentry_value_new_null(), NULL, &len));
     TEST_CHECK_INT_EQUAL(len, 0);
     sentry__app_hang_flamegraph_free(fg);
 }
@@ -192,7 +192,7 @@ SENTRY_TEST(app_hang_flamegraph_keeps_raw_addresses)
     sentry__app_hang_flamegraph_add_sample(fg, ips, 3);
 
     sentry_value_t graph
-        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL);
     sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
     // The null address is skipped.
     TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 2);
@@ -229,7 +229,7 @@ SENTRY_TEST(app_hang_flamegraph_truncates_at_node_limit)
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_sample_count(fg), 2);
 
     sentry_value_t graph
-        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL);
     check_valid(graph);
     TEST_CHECK_INT_EQUAL(
         node_count(find_node(graph, roots(graph), "0x3001")), 2);
@@ -274,7 +274,7 @@ SENTRY_TEST(app_hang_flamegraph_truncates_deep_in_a_stack)
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_sample_count(fg), 1);
 
     sentry_value_t graph
-        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL);
     check_valid(graph);
     sentry_value_t outer = find_node(graph, roots(graph), "0x3001");
     sentry_value_t middle = find_node(
@@ -332,17 +332,18 @@ SENTRY_TEST(app_hang_flamegraph_clear)
     // An empty tree is not serialized.
     size_t len = 1;
     TEST_CHECK(!sentry__app_hang_flamegraph_to_json(
-        fg, 1, sentry_value_new_null(), NULL, 0, &len));
+        fg, 1, sentry_value_new_null(), NULL, &len));
     TEST_CHECK_INT_EQUAL(len, 0);
 
-    // The old frame is gone from the lookup table too.
-    void *other[] = { IP(0x3000) };
-    sentry__app_hang_flamegraph_add_sample(fg, other, 1);
+    // The old frame is gone from the lookup table too: the same address is
+    // added as a new frame, not found in a stale slot.
+    void *again[] = { IP(0x2001) };
+    sentry__app_hang_flamegraph_add_sample(fg, again, 1);
     TEST_CHECK_INT_EQUAL(sentry__app_hang_flamegraph_frame_count(fg), 1);
     sentry_value_t graph
-        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL, 0);
+        = flamegraph_value(fg, 1, sentry_value_new_null(), NULL);
     TEST_CHECK_STRING_EQUAL(
-        node_addr(graph, find_node(graph, roots(graph), "0x3000")), "0x3000");
+        node_addr(graph, find_node(graph, roots(graph), "0x2001")), "0x2001");
     sentry_value_decref(graph);
     sentry__app_hang_flamegraph_free(fg);
 }
@@ -356,7 +357,7 @@ SENTRY_TEST(app_hang_flamegraph_json_shape)
 
     size_t len = 0;
     char *json = sentry__app_hang_flamegraph_to_json(
-        fg, 12345678901ull, sentry_value_new_null(), NULL, 0, &len);
+        fg, 12345678901ull, sentry_value_new_null(), NULL, &len);
     TEST_ASSERT(!!json);
     TEST_CHECK_INT_EQUAL(len, strlen(json));
     TEST_CHECK_STRING_EQUAL(json,
@@ -383,7 +384,47 @@ make_module(const char *code_file, uint64_t addr, int32_t size)
     snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)addr);
     sentry_value_set_by_key(module, "image_addr", sentry_value_new_string(buf));
     sentry_value_set_by_key(module, "image_size", sentry_value_new_int32(size));
+    sentry_value_set_by_key(module, "debug_id",
+        sentry_value_new_string("00000000-0000-0000-0000-000000000001-1"));
     return module;
+}
+
+SENTRY_TEST(app_hang_flamegraph_omits_images_without_debug_id)
+{
+    sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
+    TEST_ASSERT(!!fg);
+    void *ips[] = { IP(0x1000), IP(0x2000) };
+    sentry__app_hang_flamegraph_add_sample(fg, ips, 2);
+
+    sentry_value_t modules = sentry_value_new_list();
+    sentry_value_append(
+        modules, make_module("/opt/game/MyGame", 0x1000, 0x1000));
+    sentry_value_t libc
+        = make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x2000, 0x1000);
+    sentry_value_remove_by_key(libc, "debug_id");
+    sentry_value_append(modules, libc);
+
+    sentry_value_t graph = flamegraph_value(fg, 1, modules, NULL);
+    check_valid(graph);
+    // Frames in a module without a debug ID keep their package, but the module
+    // itself is omitted from the symbolication images.
+    sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 2);
+    for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
+        sentry_value_t frame = sentry_value_get_by_index(frames, i);
+        TEST_CHECK(
+            !sentry_value_is_null(sentry_value_get_by_key(frame, "package")));
+    }
+    sentry_value_t images = sentry_value_get_by_key(
+        sentry_value_get_by_key(graph, "debug_meta"), "images");
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 1);
+    TEST_CHECK_STRING_EQUAL(
+        sentry_value_as_string(sentry_value_get_by_key(
+            sentry_value_get_by_index(images, 0), "code_file")),
+        "/opt/game/MyGame");
+    sentry_value_decref(graph);
+    sentry_value_decref(modules);
+    sentry__app_hang_flamegraph_free(fg);
 }
 
 SENTRY_TEST(app_hang_flamegraph_module_edges)
@@ -400,7 +441,7 @@ SENTRY_TEST(app_hang_flamegraph_module_edges)
     sentry_value_append(modules,
         make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x12000, 0x1000));
 
-    sentry_value_t graph = flamegraph_value(fg, 1, modules, NULL, 0);
+    sentry_value_t graph = flamegraph_value(fg, 1, modules, NULL);
     check_valid(graph);
     sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
     TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 4);
@@ -431,9 +472,10 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
 {
     sentry_app_hang_flamegraph_t *fg = sentry__app_hang_flamegraph_new(8, 8);
     TEST_ASSERT(!!fg);
-    // libc <- game <- launcher (Windows path), plus one unknown caller.
-    void *ips[] = { IP(0x20010), IP(0x10011), IP(0x30011), IP(0x90011) };
-    sentry__app_hang_flamegraph_add_sample(fg, ips, 4);
+    // libc <- game kit <- game <- launcher, plus one unknown caller.
+    void *ips[]
+        = { IP(0x20010), IP(0x50011), IP(0x10011), IP(0x30011), IP(0x90011) };
+    sentry__app_hang_flamegraph_add_sample(fg, ips, 5);
 
     sentry_value_t modules = sentry_value_new_list();
     sentry_value_append(
@@ -442,14 +484,17 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
         modules, make_module("/opt/game/MyGame", 0x10000, 0x1000));
     sentry_value_append(modules,
         make_module("/lib/x86_64-linux-gnu/libc.so.6", 0x20000, 0x1000));
-    sentry_value_append(modules,
-        make_module("C:\\Games\\mygame-launcher.exe", 0x30000, 0x1000));
+    sentry_value_append(
+        modules, make_module("/opt/game/mygame-launcher.exe", 0x30000, 0x1000));
+    sentry_value_append(
+        modules, make_module("/opt/game/MyGameKit.so", 0x50000, 0x1000));
 
-    const char *includes[] = { "MYGAME" };
-    sentry_value_t graph = flamegraph_value(fg, 1, modules, includes, 1);
+    // The whole file name, ignoring case: mygame-launcher.exe and MyGameKit.so
+    // only share a prefix.
+    sentry_value_t graph = flamegraph_value(fg, 1, modules, "MYGAME");
     check_valid(graph);
     sentry_value_t frames = sentry_value_get_by_key(graph, "frames");
-    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 4);
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(frames), 5);
     for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
         sentry_value_t frame = sentry_value_get_by_index(frames, i);
         const char *addr = sentry_value_as_string(
@@ -465,8 +510,13 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
             TEST_CHECK_STRING_EQUAL(package, "/opt/game/MyGame");
             TEST_CHECK(sentry_value_is_true(in_app));
         } else if (strcmp(addr, "0x30011") == 0) {
-            TEST_CHECK_STRING_EQUAL(package, "C:\\Games\\mygame-launcher.exe");
-            TEST_CHECK(sentry_value_is_true(in_app));
+            TEST_CHECK_STRING_EQUAL(package, "/opt/game/mygame-launcher.exe");
+            TEST_CHECK(!sentry_value_is_true(in_app));
+            TEST_CHECK(!sentry_value_is_null(in_app));
+        } else if (strcmp(addr, "0x50011") == 0) {
+            TEST_CHECK_STRING_EQUAL(package, "/opt/game/MyGameKit.so");
+            TEST_CHECK(!sentry_value_is_true(in_app));
+            TEST_CHECK(!sentry_value_is_null(in_app));
         } else {
             // Outside every module: no package, no in_app.
             TEST_CHECK_STRING_EQUAL(addr, "0x90011");
@@ -478,7 +528,7 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
     // Only the modules that frames use.
     sentry_value_t images = sentry_value_get_by_key(
         sentry_value_get_by_key(graph, "debug_meta"), "images");
-    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 3);
+    TEST_CHECK_INT_EQUAL(sentry_value_get_length(images), 4);
     for (size_t i = 0; i < sentry_value_get_length(images); i++) {
         TEST_CHECK(
             strcmp(sentry_value_as_string(sentry_value_get_by_key(
@@ -488,8 +538,8 @@ SENTRY_TEST(app_hang_flamegraph_in_app_and_package)
     }
     sentry_value_decref(graph);
 
-    // Without includes, frames get their package but no in_app.
-    graph = flamegraph_value(fg, 1, modules, NULL, 0);
+    // Without a name, frames get their package but no in_app.
+    graph = flamegraph_value(fg, 1, modules, NULL);
     frames = sentry_value_get_by_key(graph, "frames");
     for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
         TEST_CHECK(sentry_value_is_null(sentry_value_get_by_key(

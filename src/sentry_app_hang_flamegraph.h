@@ -96,17 +96,23 @@ bool sentry__app_hang_flamegraph_is_truncated(
  *
  * `modules` is a module list as returned by `sentry_get_modules_list()`. It
  * gives each frame its `package`, and only the modules that frames reference
- * are written to `debug_meta`.
+ * are written to `debug_meta`, if they have a `debug_id`.
  *
- * A frame is `in_app` when the file name of its module starts with one of the
- * `in_app_includes`, ignoring case. With no includes, no frame gets `in_app`.
+ * A frame is `in_app` when the file name of its module equals
+ * `executable_name`, ignoring case. Without a name, no frame gets `in_app`.
  *
  * Returns a string to free with `sentry_free`, or NULL when the tree has no
  * samples or serializing fails. Allocates: call only after sampling.
  */
 char *sentry__app_hang_flamegraph_to_json(
     const sentry_app_hang_flamegraph_t *fg, uint64_t thread_id,
-    sentry_value_t modules, const char *const *in_app_includes,
-    size_t in_app_include_count, size_t *len_out);
+    sentry_value_t modules, const char *executable_name, size_t *len_out);
+
+/**
+ * Whether Sentry can symbolicate frames in `module`: it drops images without a
+ * `debug_id`, and Relay's `rel:N` frame indices must count the same list as
+ * Sentry, so the event and the flamegraph leave those images out.
+ */
+bool sentry__app_hang_module_has_debug_id(sentry_value_t module);
 
 #endif
