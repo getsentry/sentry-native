@@ -811,9 +811,7 @@ SENTRY_TEST(app_hang_flamegraph_huge_interval)
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
 }
 
-#if SENTRY_APP_HANG_CAN_SAMPLE                                                 \
-    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)     \
-        || defined(SENTRY_PLATFORM_MACOS))
+#if SENTRY_APP_HANG_CAN_SAMPLE
 SENTRY_THREAD_FN
 heartbeat_once(void *arg)
 {
@@ -825,9 +823,7 @@ heartbeat_once(void *arg)
 
 SENTRY_TEST(app_hang_flamegraph_thread_exits)
 {
-#if !SENTRY_APP_HANG_CAN_SAMPLE                                                \
-    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)    \
-        || defined(SENTRY_PLATFORM_MACOS))
+#if !SENTRY_APP_HANG_CAN_SAMPLE
     SKIP_TEST();
 #else
     // The watched thread exits: sampling stops and nothing is sent, even
@@ -963,6 +959,31 @@ SENTRY_TEST(app_hang_thread_state)
     sentry__atomic_store(&g_plain_spinning, 0);
     sentry__thread_join(thread);
     TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_GONE);
+    sentry__thread_stackwalk_release();
+#elif defined(SENTRY_PLATFORM_WINDOWS)
+    TEST_CHECK(
+        sentry__thread_state(GetCurrentThreadId()) == SENTRY_THREAD_RUNNABLE);
+    // No such thread: Windows thread ids are multiples of 4.
+    TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_GONE);
+    // A thread that exits while its handle is kept: the handle is signaled.
+    sentry__atomic_store(&g_keep_spinning, 1);
+    sentry_threadid_t thread;
+    TEST_ASSERT(sentry__thread_spawn(&thread, spinner, NULL) == 0);
+    const uint64_t tid = GetThreadId(thread);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
+    sentry__thread_stackwalk_pin(tid);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
+    sentry__atomic_store(&g_keep_spinning, 0);
+    sentry__thread_join(thread);
+    sentry__thread_free(&thread);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_GONE);
+    sentry__thread_stackwalk_release();
+    // Pinning an id that no thread has: it stays gone, and is not opened
+    // again (by then it could belong to a new thread).
+    sentry__thread_stackwalk_pin(1);
+    TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_GONE);
+    void *ip = NULL;
+    TEST_CHECK(sentry__thread_stackwalk(1, &ip, 1, 0) == 0);
     sentry__thread_stackwalk_release();
 #else
     TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_RUNNABLE);

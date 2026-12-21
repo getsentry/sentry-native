@@ -16,9 +16,7 @@
 
 #    if SENTRY_STACKWALK_FROM_COPY
 #        include "sentry_stack_copy.h"
-#    endif
 
-#    if SENTRY_STACKWALK_FROM_COPY
 #        ifdef __clang__
 #            pragma clang diagnostic push
 #            pragma clang diagnostic ignored "-Wlanguage-extension-token"
@@ -31,7 +29,8 @@
 // it unwinds, and reading zeros there ends the walk without a fault.
 #        define STACK_COPY_TAIL (64 * 1024)
 
-// Reserved on the first walk and kept: only the watchdog thread walks threads.
+// Reserved on the first walk and kept until `sentry__thread_stackwalk_release`:
+// only the watchdog thread walks threads.
 static char *g_stack_copy_buffer = NULL;
 
 static char *
@@ -193,13 +192,100 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
 #        ifdef __clang__
 #            pragma clang diagnostic pop
 #        endif
+#    endif // SENTRY_STACKWALK_FROM_COPY
+
+#    define THREAD_ACCESS                                                      \
+        (THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION \
+            | SYNCHRONIZE)
+
+// The watched thread's handle, pinned until `sentry__thread_stackwalk_release`:
+// while it is open, Windows cannot give the thread's id to a new thread. Other
+// threads (all-threads reports) share a one-entry cache. Only the watchdog
+// thread uses these.
+static uint64_t g_pinned_tid = 0;
+static HANDLE g_pinned_thread = NULL;
+// The watched thread had exited before it could be pinned: its id may belong
+// to a new thread by now, so it is never opened again.
+static bool g_pinned_gone = false;
+static uint64_t g_cached_tid = 0;
+static HANDLE g_cached_thread = NULL;
+
+static HANDLE
+open_thread(uint64_t tid, bool *gone)
+{
+    const HANDLE thread = OpenThread(THREAD_ACCESS, FALSE, (DWORD)tid);
+    // No thread has this id (any more).
+    *gone = !thread && GetLastError() == ERROR_INVALID_PARAMETER;
+    return thread;
+}
+
+// A handle to the thread, owned by the pin or the cache: do not close it.
+static HANDLE
+lookup_thread(uint64_t tid, bool *gone)
+{
+    *gone = false;
+    if (g_pinned_tid == tid && (g_pinned_thread || g_pinned_gone)) {
+        *gone = g_pinned_gone;
+        return g_pinned_thread;
+    }
+    if (g_cached_thread && g_cached_tid == tid) {
+        return g_cached_thread;
+    }
+    if (g_cached_thread) {
+        CloseHandle(g_cached_thread);
+        g_cached_thread = NULL;
+    }
+    g_cached_thread = open_thread(tid, gone);
+    g_cached_tid = tid;
+    return g_cached_thread;
+}
+
+void
+sentry__thread_stackwalk_pin(uint64_t tid)
+{
+    if (g_pinned_tid == tid && (g_pinned_thread || g_pinned_gone)) {
+        return;
+    }
+    if (g_pinned_thread) {
+        CloseHandle(g_pinned_thread);
+    }
+    g_pinned_thread = open_thread(tid, &g_pinned_gone);
+    g_pinned_tid = tid;
+}
+
+void
+sentry__thread_stackwalk_release(void)
+{
+    if (g_pinned_thread) {
+        CloseHandle(g_pinned_thread);
+        g_pinned_thread = NULL;
+    }
+    g_pinned_tid = 0;
+    g_pinned_gone = false;
+    if (g_cached_thread) {
+        CloseHandle(g_cached_thread);
+        g_cached_thread = NULL;
+    }
+#    if SENTRY_STACKWALK_FROM_COPY
+    if (g_stack_copy_buffer) {
+        VirtualFree(g_stack_copy_buffer, 0, MEM_RELEASE);
+        g_stack_copy_buffer = NULL;
+    }
 #    endif
+}
 
 sentry_thread_state_t
 sentry__thread_state(uint64_t tid)
 {
-    (void)tid;
-    return SENTRY_THREAD_RUNNABLE;
+    bool gone = false;
+    const HANDLE thread = lookup_thread(tid, &gone);
+    if (!thread) {
+        return gone ? SENTRY_THREAD_GONE : SENTRY_THREAD_RUNNABLE;
+    }
+    // A thread's handle is signaled once it has exited.
+    return WaitForSingleObject(thread, 0) == WAIT_OBJECT_0
+        ? SENTRY_THREAD_GONE
+        : SENTRY_THREAD_RUNNABLE;
 }
 
 size_t
@@ -213,10 +299,9 @@ sentry__thread_stackwalk(
         return 0;
     }
 #    endif
-    HANDLE h = OpenThread(
-        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
-        FALSE, (DWORD)target_tid);
-    if (!h) {
+    bool gone = false;
+    const HANDLE h = lookup_thread(target_tid, &gone);
+    if (!h || WaitForSingleObject(h, 0) == WAIT_OBJECT_0) {
         return 0;
     }
 
@@ -270,13 +355,12 @@ sentry__thread_stackwalk(
             // the captured IPs are correct on x86 and ARM64EC, which walk in
             // place. x64 and ARM64 walk a copy instead.
             n = sentry_unwind_stack_from_ucontext(&s, ips, max);
-#    endif
+#    endif // SENTRY_STACKWALK_FROM_COPY
         } else {
             context_error = GetLastError();
         }
         ResumeThread(h); // ALWAYS resume
     }
-    CloseHandle(h);
     if (context_error) {
         SENTRY_DEBUGF("app-hang: GetThreadContext failed: %lu", context_error);
     }
@@ -356,6 +440,6 @@ sentry__thread_list(sentry_thread_info_t *out, size_t max)
     CloseHandle(snapshot);
     return count;
 }
-#    endif
+#    endif // SENTRY_HAS_THREAD_LIST
 
-#endif
+#endif // SENTRY_PLATFORM_WINDOWS
