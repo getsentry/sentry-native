@@ -858,10 +858,11 @@ SENTRY_TEST(app_hang_thread_state)
     prctl(PR_SET_NAME, "State: D", 0, 0, 0);
     TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
     prctl(PR_SET_NAME, name, 0, 0, 0);
-    // A sampling signal the thread blocks stays pending. Valgrind takes
-    // pending signals out of the kernel's queue, so `SigPnd` stays empty there.
-    const char *analyzer = getenv("RUN_ANALYZER");
-    if (!analyzer || !strstr(analyzer, "valgrind")) {
+    // A sampling signal the thread blocks stays pending. qemu-user renumbers
+    // real-time signals between guest and host, so `SigPnd` shows another bit
+    // there. Android has `sigtimedwait` only from API 23.
+#    if !defined(__ANDROID_API__) || __ANDROID_API__ >= 23
+    if (!getenv("TEST_QEMU")) {
         sigset_t sampling;
         sigset_t old;
         sigemptyset(&sampling);
@@ -876,6 +877,7 @@ SENTRY_TEST(app_hang_thread_state)
         pthread_sigmask(SIG_SETMASK, &old, NULL);
         TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
     }
+#    endif
 #else
     TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_RUNNABLE);
 #endif
