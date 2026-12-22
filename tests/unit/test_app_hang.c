@@ -619,6 +619,108 @@ wait_for_event(flamegraph_result_t *result, int max_ms, bool heartbeat)
     }
 }
 
+// Freezes the whole "process" for `ms`, as system sleep or a debugger break
+// does: the watchdog stops, and this thread sends no heartbeats meanwhile.
+static void
+freeze_process(int ms)
+{
+    sentry__app_hang_monitor_freeze(true);
+    sleep_ms(ms);
+    sentry__app_hang_monitor_freeze(false);
+}
+
+SENTRY_TEST(app_hang_freeze_is_not_a_hang)
+{
+#if !SENTRY_HAS_THREAD_STACKWALK
+    SKIP_TEST();
+#endif
+    g_app_hang_seen = 0;
+    sentry__app_hang_latch_reset();
+    sentry__app_hang_monitor_set_stackwalk_fn(fake_stackwalk);
+
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_options_set_before_send(options, capture_before_send, NULL);
+    sentry_options_set_enable_app_hang_tracking(options, 1);
+    sentry_options_set_app_hang_timeout(options, 200);
+    sentry_init(options);
+
+    // Frozen for five timeouts after a heartbeat. Once resumed, the app's next
+    // heartbeat comes a little later, as a sleep it was in finishes.
+    sentry_app_hang_heartbeat();
+    freeze_process(1000);
+    sleep_ms(50);
+    for (int i = 0; i < 20; i++) {
+        sentry_app_hang_heartbeat();
+        sleep_ms(10);
+    }
+    TEST_CHECK(sentry__atomic_fetch(&g_app_hang_seen) == 0);
+
+    // A hang after the resume is still reported.
+    for (int i = 0; i < 300 && !sentry__atomic_fetch(&g_app_hang_seen); i++) {
+        sleep_ms(10);
+    }
+    TEST_CHECK(sentry__atomic_fetch(&g_app_hang_seen) == 1);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
+SENTRY_TEST(app_hang_debugger_attached_is_not_a_hang)
+{
+#if !SENTRY_HAS_THREAD_STACKWALK
+    SKIP_TEST();
+#endif
+    g_app_hang_seen = 0;
+    sentry__app_hang_latch_reset();
+    sentry__app_hang_monitor_set_stackwalk_fn(fake_stackwalk);
+    sentry__app_hang_monitor_set_debugger_attached(1);
+
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_options_set_before_send(options, capture_before_send, NULL);
+    sentry_options_set_enable_app_hang_tracking(options, 1);
+    sentry_options_set_app_hang_timeout(options, 50);
+    sentry_init(options);
+
+    // Stopped at a breakpoint for six timeouts.
+    sentry_app_hang_heartbeat();
+    sleep_ms(300);
+    TEST_CHECK(sentry__atomic_fetch(&g_app_hang_seen) == 0);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_debugger_attached(-1);
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
+SENTRY_TEST(app_hang_flamegraph_freeze_is_not_a_hang)
+{
+#if !SENTRY_APP_HANG_CAN_SAMPLE
+    SKIP_TEST();
+#endif
+    flamegraph_result_t result;
+    init_with_flamegraphs(&result, 500, fake_stackwalk);
+
+    // As in `app_hang_freeze_is_not_a_hang`, now sampling from 10 ms.
+    sentry_app_hang_heartbeat();
+    freeze_process(1000);
+    sleep_ms(50);
+    for (int i = 0; i < 20; i++) {
+        sentry_app_hang_heartbeat();
+        sleep_ms(10);
+    }
+    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
+
+    // A hang after the resume is still reported.
+    wait_for_event(&result, 5000, false);
+    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 1);
+    TEST_CHECK(result.hang_ms >= 500);
+    TEST_CHECK(result.hang_ms < 1000);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
 SENTRY_TEST(app_hang_flamegraph_at_timeout)
 {
 #if !SENTRY_APP_HANG_CAN_SAMPLE
