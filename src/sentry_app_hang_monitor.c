@@ -527,6 +527,13 @@ worker(void *arg)
         if (!sentry__app_hang_is_active()) {
             break;
         }
+#    if defined(SENTRY_PLATFORM_WINDOWS)
+        const uint64_t watched_tid
+            = sentry__app_hang_current_latch().target_tid;
+        if (watched_tid) {
+            sentry__thread_stackwalk_pin(watched_tid);
+        }
+#    endif
         if (sentry__app_hang_is_paused()) {
             continue;
         }
@@ -561,7 +568,7 @@ worker(void *arg)
             }
         }
     }
-#    if defined(SENTRY_PLATFORM_MACOS)
+#    if defined(SENTRY_PLATFORM_MACOS) || defined(SENTRY_PLATFORM_WINDOWS)
     sentry__thread_stackwalk_release();
 #    endif
     return 0;

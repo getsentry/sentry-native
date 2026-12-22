@@ -23,6 +23,20 @@
 #    define SENTRY_HAS_THREAD_LIST 0
 #endif
 
+// Windows builds that unwind a copy of the suspended thread's stack after
+// resuming it: MSVC and ClangCL for x64 and ARM64. Unwinding the suspended
+// thread in place can deadlock: `RtlLookupFunctionEntry` takes loader and
+// function table locks the suspended thread may hold. Other Windows builds
+// (x86, ARM64EC, MinGW, Xbox) walk in place; the copy is not validated there.
+// Exactly these builds sample hung threads on Windows.
+#if defined(SENTRY_PLATFORM_WINDOWS) && !defined(SENTRY_PLATFORM_XBOX)         \
+    && defined(_MSC_VER) && (defined(_M_AMD64) || defined(_M_ARM64))           \
+    && !defined(_M_ARM64EC)
+#    define SENTRY_STACKWALK_FROM_COPY 1
+#else
+#    define SENTRY_STACKWALK_FROM_COPY 0
+#endif
+
 #if SENTRY_HAS_THREAD_STACKWALK
 // Captures the call stack of another thread by suspending it, walking its
 // stack, and writing the instruction pointers into `ips_out` (IPs only; no
@@ -53,15 +67,24 @@ typedef enum {
 
 // What a sample of the thread could do now. Linux and Android read the
 // thread's status. macOS reports `SENTRY_THREAD_GONE` for a thread that is no
-// longer listed, else `SENTRY_THREAD_RUNNABLE`; other platforms always report
-// `SENTRY_THREAD_RUNNABLE`. Does not allocate or lock.
+// longer listed, Windows for one that has exited or whose id is unknown; both
+// report `SENTRY_THREAD_RUNNABLE` otherwise. Does not allocate or lock.
 sentry_thread_state_t sentry__thread_state(uint64_t tid);
 
-#    if defined(SENTRY_PLATFORM_MACOS)
-// Releases the thread port that `sentry__thread_state` and
-// `sentry__thread_stackwalk` keep between calls. Not thread-safe: those keep it
-// for the watchdog thread, which calls this after its last walk.
+#    if defined(SENTRY_PLATFORM_MACOS) || defined(SENTRY_PLATFORM_WINDOWS)
+// Releases what `sentry__thread_state` and `sentry__thread_stackwalk` keep
+// between calls: thread ports (macOS), thread handles and the stack copy
+// buffer (Windows). Not thread-safe: those keep it for the watchdog thread,
+// which calls this after its last walk.
 void sentry__thread_stackwalk_release(void);
+#    endif
+#    if defined(SENTRY_PLATFORM_WINDOWS)
+// Keeps a handle to the watched thread until
+// `sentry__thread_stackwalk_release`, so that Windows cannot give its id to a
+// new thread: a reused id would be sampled as the hung thread, and its exit
+// would go unnoticed. The watchdog thread calls this as soon as it sees the
+// thread's id.
+void sentry__thread_stackwalk_pin(uint64_t tid);
 #    endif
 #endif
 
