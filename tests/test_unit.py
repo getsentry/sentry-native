@@ -1,7 +1,7 @@
 import os
 import pytest
 from . import run
-from .conditions import has_http, is_wine
+from .conditions import has_http, has_native, is_wine
 
 
 def _skip_if_unsupported(unittest):
@@ -12,6 +12,7 @@ def _skip_if_unsupported(unittest):
     if unittest in (
         "app_hang_end_to_end",
         "app_hang_with_all_threads",
+        "app_hang_flamegraph_end_to_end",
     ) and os.environ.get("TEST_QEMU"):
         pytest.skip(
             f"{unittest} requires real signal delivery (unsupported under qemu-user)"
@@ -56,6 +57,19 @@ def test_unit_with_test_path(cmake, unittest):
         ["sentry_test_unit"],
         {"SENTRY_BACKEND": "none", "SENTRY_TRANSPORT": "none"},
         cflags=['-DSENTRY_TEST_PATH_PREFIX=\\"./\\"'],
+    )
+    env = dict(os.environ)
+    run(cwd, "sentry_test_unit", ["--no-summary", unittest], env=env)
+
+
+@pytest.mark.skipif(not has_native, reason="tests need the native backend enabled")
+def test_unit_native(cmake, unittest):
+    if unittest in ["basic_transport_thread_name", "cache_keep"]:
+        pytest.skip("excluded from unit test-suite")
+    _skip_if_unsupported(unittest)
+    cwd = cmake(
+        ["sentry_test_unit", "sentry-crash"],
+        {"SENTRY_BACKEND": "native", "SENTRY_TRANSPORT": "none"},
     )
     env = dict(os.environ)
     run(cwd, "sentry_test_unit", ["--no-summary", unittest], env=env)

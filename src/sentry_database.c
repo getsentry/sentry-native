@@ -68,6 +68,7 @@ run_new(const sentry_path_t *database_path, sentry_path_t *run_path,
 
     run->refcount = 1;
     run->require_user_consent = 0;
+    run->offline_mode = 0;
     run->user_consent = SENTRY_USER_CONSENT_UNKNOWN;
     run->run_path = run_path;
     run->session_path = session_path;
@@ -128,9 +129,10 @@ sentry__run_adopt(
 bool
 sentry__run_should_skip_upload(sentry_run_t *run)
 {
-    return sentry__atomic_fetch(&run->require_user_consent)
-        && (sentry__atomic_fetch(&run->user_consent)
-            != SENTRY_USER_CONSENT_GIVEN);
+    return (sentry__atomic_fetch(&run->require_user_consent)
+               && (sentry__atomic_fetch(&run->user_consent)
+                   != SENTRY_USER_CONSENT_GIVEN))
+        || sentry__atomic_fetch(&run->offline_mode);
 }
 
 void
@@ -152,6 +154,18 @@ sentry__run_load_user_consent(
         sentry__atomic_store(&run->user_consent, SENTRY_USER_CONSENT_UNKNOWN);
         break;
     }
+    sentry_free(contents);
+}
+
+void
+sentry__run_load_offline_mode(
+    sentry_run_t *run, const sentry_path_t *database_path)
+{
+    sentry_path_t *offline_mode_path
+        = sentry__path_join_str(database_path, "offline-mode");
+    char *contents = sentry__path_read_to_buffer(offline_mode_path, NULL);
+    sentry__path_free(offline_mode_path);
+    sentry__atomic_store(&run->offline_mode, contents && contents[0] == '1');
     sentry_free(contents);
 }
 
@@ -177,6 +191,13 @@ void
 sentry__run_load_installation_id(
     sentry_run_t *run, const sentry_options_t *options)
 {
+    if (options->installation_id) {
+        run->installation_id = *options->installation_id
+            ? sentry__string_clone(options->installation_id)
+            : NULL;
+        return;
+    }
+
     sentry_path_t *id_path
         = sentry__path_join_str(options->database_path, "installation_id");
     if (!id_path) {
@@ -511,6 +532,50 @@ sentry__run_write_external(
     }
 
     return write_envelope(run->external_path, envelope);
+}
+
+static void
+transfer_external_attachment_refs(const sentry_run_t *run,
+    const sentry_envelope_t *envelope,
+    int (*transfer)(const sentry_path_t *, const sentry_path_t *))
+{
+    size_t count = sentry__envelope_get_item_count(envelope);
+    for (size_t i = 0; i < count; i++) {
+        const sentry_envelope_item_t *item
+            = sentry__envelope_get_item(envelope, i);
+        sentry_attachment_ref_t ref;
+        if (!sentry__envelope_item_get_attachment_ref(item, &ref)) {
+            continue;
+        }
+        sentry_path_t *src
+            = sentry__path_join_filename(run->cache_path, ref.path);
+        sentry_path_t *dst
+            = sentry__path_join_filename(run->external_path, ref.path);
+        if (src && dst && sentry__path_is_file(src)
+            && !sentry__path_is_symlink(src)) {
+            if (transfer(src, dst) != 0) {
+                SENTRY_WARNF(
+                    "failed to transfer attachment-ref \"%s\"", src->path);
+            }
+        }
+        sentry__path_free(dst);
+        sentry__path_free(src);
+        sentry__attachment_ref_cleanup(&ref);
+    }
+}
+
+void
+sentry__run_move_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope)
+{
+    transfer_external_attachment_refs(run, envelope, sentry__path_rename);
+}
+
+void
+sentry__run_copy_external_attachment_refs(
+    const sentry_run_t *run, const sentry_envelope_t *envelope)
+{
+    transfer_external_attachment_refs(run, envelope, sentry__path_copy);
 }
 
 bool

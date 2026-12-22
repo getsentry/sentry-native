@@ -53,7 +53,7 @@ sentry__stringbuilder_append_buf(
     sb->len += len;
 
     // make sure we're always zero terminated
-    sb->buf[sb->len] = '\0';
+    buf[len] = '\0';
 
     return 0;
 }

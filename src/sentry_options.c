@@ -110,9 +110,9 @@ sentry_options_new(void)
         false;
 #endif
     opts->backend = sentry__backend_new();
-    opts->transport = sentry__transport_new_default();
+    opts->transport = sentry_transport_new_default();
     opts->refcount = 1;
-    opts->shutdown_timeout = SENTRY_DEFAULT_SHUTDOWN_TIMEOUT;
+    opts->shutdown_timeout = UINT64_MAX;
     opts->transfer_timeout = SENTRY_DEFAULT_TRANSFER_TIMEOUT;
     sentry_options_set_sample_rate(
         opts, sentry__getenv_double("SENTRY_SAMPLE_RATE", 1.0));
@@ -131,8 +131,10 @@ sentry_options_new(void)
     opts->thread_stackwalk_mode = SENTRY_THREAD_STACKWALK_MODE_ALL;
     opts->enable_app_hang_tracking = false;
     opts->app_hang_timeout = 5000;
-    opts->app_hang_thread_stackwalk_mode
-        = SENTRY_THREAD_STACKWALK_MODE_HUNG_ONLY;
+    opts->app_hang_thread_stackwalk_mode = SENTRY_THREAD_STACKWALK_MODE_SINGLE;
+    opts->app_hang_mode = SENTRY_APP_HANG_MODE_SNAPSHOT;
+    opts->app_hang_sampling_threshold = 250;
+    opts->app_hang_sampling_interval = 50;
     opts->http_retry = false;
     opts->send_client_reports = true;
     opts->enable_large_attachments = false;
@@ -191,6 +193,7 @@ sentry_options_free(sentry_options_t *opts)
     sentry_free(opts->ca_certs);
     sentry_free(opts->org_id);
     sentry_free(opts->transport_thread_name);
+    sentry_free(opts->installation_id);
     sentry__path_free(opts->database_path);
     sentry__path_free(opts->handler_path);
     sentry__path_free(opts->external_crash_reporter);
@@ -438,19 +441,6 @@ sentry_options_get_proxy(const sentry_options_t *opts)
     return opts->proxy;
 }
 
-void
-sentry_options_set_http_proxy_n(
-    sentry_options_t *opts, const char *proxy, size_t proxy_len)
-{
-    sentry_options_set_proxy_n(opts, proxy, proxy_len);
-}
-
-void
-sentry_options_set_http_proxy(sentry_options_t *opts, const char *proxy)
-{
-    sentry_options_set_proxy(opts, proxy);
-}
-
 const char *
 sentry_options_get_http_proxy(const sentry_options_t *opts)
 {
@@ -615,6 +605,21 @@ sentry_options_get_require_user_consent(const sentry_options_t *opts)
 }
 
 void
+sentry_options_set_installation_id(sentry_options_t *opts, const char *id)
+{
+    sentry_free(opts->installation_id);
+    opts->installation_id = sentry__string_clone(id);
+}
+
+void
+sentry_options_set_installation_id_n(
+    sentry_options_t *opts, const char *id, size_t id_len)
+{
+    sentry_free(opts->installation_id);
+    opts->installation_id = sentry__string_clone_n(id, id_len);
+}
+
+void
 sentry_options_set_symbolize_stacktraces(sentry_options_t *opts, int val)
 {
     opts->symbolize_stacktraces = !!val;
@@ -716,8 +721,8 @@ sentry_options_set_thread_stackwalk_mode(
 {
     // Clamp to valid range (cast to int to handle negative values)
     int imode = (int)mode;
-    if (imode < SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY) {
-        imode = SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY;
+    if (imode < SENTRY_THREAD_STACKWALK_MODE_SINGLE) {
+        imode = SENTRY_THREAD_STACKWALK_MODE_SINGLE;
     } else if (imode > SENTRY_THREAD_STACKWALK_MODE_ALL) {
         imode = SENTRY_THREAD_STACKWALK_MODE_ALL;
     }
@@ -784,9 +789,17 @@ sentry_options_set_shutdown_timeout(
 }
 
 uint64_t
-sentry_options_get_shutdown_timeout(sentry_options_t *opts)
+sentry_options_get_shutdown_timeout(const sentry_options_t *opts)
 {
-    return opts->shutdown_timeout;
+    return sentry__options_has_shutdown_timeout(opts)
+        ? opts->shutdown_timeout
+        : SENTRY_DEFAULT_SHUTDOWN_TIMEOUT;
+}
+
+bool
+sentry__options_has_shutdown_timeout(const sentry_options_t *opts)
+{
+    return opts->shutdown_timeout != UINT64_MAX;
 }
 
 void
@@ -797,7 +810,7 @@ sentry_options_set_transfer_timeout(
 }
 
 uint64_t
-sentry_options_get_transfer_timeout(sentry_options_t *opts)
+sentry_options_get_transfer_timeout(const sentry_options_t *opts)
 {
     return opts->transfer_timeout;
 }
@@ -815,21 +828,6 @@ sentry_options_add_attachment_n(
 {
     sentry_value_decref(sentry__attachments_add_path_n(
         &opts->attachments, path, path_len, NULL, NULL));
-}
-
-void
-sentry_options_add_view_hierarchy(sentry_options_t *opts, const char *path)
-{
-    sentry_value_decref(sentry__attachments_add_path(&opts->attachments, path,
-        SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY, "application/json"));
-}
-
-void
-sentry_options_add_view_hierarchy_n(
-    sentry_options_t *opts, const char *path, size_t path_len)
-{
-    sentry_value_decref(sentry__attachments_add_path_n(&opts->attachments, path,
-        path_len, SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY, "application/json"));
 }
 
 void
@@ -922,24 +920,6 @@ sentry_options_add_attachmentw(sentry_options_t *opts, const wchar_t *path)
 }
 
 void
-sentry_options_add_view_hierarchyw(sentry_options_t *opts, const wchar_t *path)
-{
-    size_t path_len = path ? wcslen(path) : 0;
-    sentry_value_decref(
-        sentry__attachments_add_wpath_n(&opts->attachments, path, path_len,
-            SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY, "application/json"));
-}
-
-void
-sentry_options_add_view_hierarchyw_n(
-    sentry_options_t *opts, const wchar_t *path, size_t path_len)
-{
-    sentry_value_decref(
-        sentry__attachments_add_wpath_n(&opts->attachments, path, path_len,
-            SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY, "application/json"));
-}
-
-void
 sentry_options_set_handler_pathw_n(
     sentry_options_t *opts, const wchar_t *path, size_t path_len)
 {
@@ -1001,7 +981,7 @@ sentry_options_set_max_spans(sentry_options_t *opts, size_t max_spans)
  * transaction.
  */
 size_t
-sentry_options_get_max_spans(sentry_options_t *opts)
+sentry_options_get_max_spans(const sentry_options_t *opts)
 {
     return opts->max_spans;
 }
@@ -1022,7 +1002,7 @@ sentry_options_set_traces_sample_rate(
  * Returns the sample rate for transactions.
  */
 double
-sentry_options_get_traces_sample_rate(sentry_options_t *opts)
+sentry_options_get_traces_sample_rate(const sentry_options_t *opts)
 {
     return opts->traces_sample_rate;
 }
@@ -1131,8 +1111,8 @@ sentry_options_set_app_hang_thread_stackwalk_mode(
     sentry_options_t *opts, sentry_thread_stackwalk_mode_t mode)
 {
     int imode = (int)mode;
-    if (imode < SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY) {
-        imode = SENTRY_THREAD_STACKWALK_MODE_CRASHED_ONLY;
+    if (imode < SENTRY_THREAD_STACKWALK_MODE_SINGLE) {
+        imode = SENTRY_THREAD_STACKWALK_MODE_SINGLE;
     } else if (imode > SENTRY_THREAD_STACKWALK_MODE_ALL) {
         imode = SENTRY_THREAD_STACKWALK_MODE_ALL;
     }
@@ -1143,6 +1123,60 @@ sentry_thread_stackwalk_mode_t
 sentry_options_get_app_hang_thread_stackwalk_mode(const sentry_options_t *opts)
 {
     return (sentry_thread_stackwalk_mode_t)opts->app_hang_thread_stackwalk_mode;
+}
+
+void
+sentry_options_set_app_hang_mode(
+    sentry_options_t *opts, sentry_app_hang_mode_t mode)
+{
+    const int imode = (int)mode;
+    opts->app_hang_mode = imode == SENTRY_APP_HANG_MODE_FLAMEGRAPH
+        ? SENTRY_APP_HANG_MODE_FLAMEGRAPH
+        : SENTRY_APP_HANG_MODE_SNAPSHOT;
+}
+
+sentry_app_hang_mode_t
+sentry_options_get_app_hang_mode(const sentry_options_t *opts)
+{
+    return (sentry_app_hang_mode_t)opts->app_hang_mode;
+}
+
+void
+sentry_options_set_app_hang_sampling_threshold(
+    sentry_options_t *opts, uint64_t threshold_ms)
+{
+    if (threshold_ms < SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS) {
+        SENTRY_WARNF("app-hang: sampling threshold of %" PRIu64
+                     "ms is below the minimum of %dms, clamping",
+            threshold_ms, SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS);
+        threshold_ms = SENTRY_APP_HANG_MIN_SAMPLING_THRESHOLD_MS;
+    }
+    opts->app_hang_sampling_threshold = threshold_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_sampling_threshold(const sentry_options_t *opts)
+{
+    return opts->app_hang_sampling_threshold;
+}
+
+void
+sentry_options_set_app_hang_sampling_interval(
+    sentry_options_t *opts, uint64_t interval_ms)
+{
+    if (interval_ms < SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS) {
+        SENTRY_WARNF("app-hang: sampling interval of %" PRIu64
+                     "ms is below the minimum of %dms, clamping",
+            interval_ms, SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS);
+        interval_ms = SENTRY_APP_HANG_MIN_SAMPLING_INTERVAL_MS;
+    }
+    opts->app_hang_sampling_interval = interval_ms;
+}
+
+uint64_t
+sentry_options_get_app_hang_sampling_interval(const sentry_options_t *opts)
+{
+    return opts->app_hang_sampling_interval;
 }
 
 void

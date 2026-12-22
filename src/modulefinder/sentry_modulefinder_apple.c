@@ -175,9 +175,8 @@ sentry_get_modules_list(void)
 void
 sentry_clear_modulecache(void)
 {
-    sentry__mutex_lock(&g_mutex);
-    sentry_value_decref(g_modules);
-    g_modules = sentry_value_new_null();
-    g_initialized = false;
-    sentry__mutex_unlock(&g_mutex);
+    // Keep the list. The dyld callbacks registered by
+    // `sentry_get_modules_list()` add and remove images as they are loaded
+    // and unloaded, so the list never goes out of date. dyld cannot
+    // unregister the callbacks.
 }

@@ -45,7 +45,8 @@ def run_command(name):
 # https://docs.pytest.org/en/latest/assert.html#assert-details
 pytest.register_assert_rewrite("tests.assertions")
 
-SENTRY_VERSION = "0.17.8"
+SENTRY_VERSION = "1.0.0-beta.2"
+SENTRY_VERSION_BASE = SENTRY_VERSION.split("-", 1)[0]
 
 # must match the fixed id set by the example's "replay-context" arg
 REPLAY_ID = "deadbeefdeadbeefdeadbeefdeadbeef"
@@ -242,22 +243,7 @@ def run(
         "./{}".format(exe) if sys.platform != "win32" else "{}\\{}".format(cwd, exe)
     )
     cmd = run_command(executable)
-    if "asan" in os.environ.get("RUN_ANALYZER", ""):
-        asan_options = env.get("ASAN_OPTIONS", "")
-        if "detect_leaks" not in asan_options:
-            env["ASAN_OPTIONS"] = ":".join(
-                filter(
-                    None,
-                    [asan_options, "detect_leaks=1:detect_invalid_join=0"],
-                )
-            )
-        env["LSAN_OPTIONS"] = "suppressions={}".format(
-            os.path.join(sourcedir, "tests", "leaks.txt")
-        )
-    if "llvm-cov" in os.environ.get("RUN_ANALYZER", ""):
-        # continuous mode is only supported on mac right now
-        continuous = "%c" if sys.platform == "darwin" else ""
-        env["LLVM_PROFILE_FILE"] = f"coverage-%p{continuous}.profraw"
+    env = prepare_env(env)
     if "kcov" in os.environ.get("RUN_ANALYZER", ""):
         coverage_dir = os.path.join(cwd, "coverage")
         cmd = [
@@ -274,6 +260,8 @@ def run(
             ),
             "--error-exitcode=33",
             "--leak-check=yes",
+            # keep busy-looping threads from starving the others
+            "--fair-sched=yes",
             *cmd,
         ]
     try:
@@ -299,12 +287,33 @@ def run(
         ) from None
 
 
-def run_crash(tmp_path, exe, args, env, **kwargs):
+def prepare_env(env):
     """
-    Run a crash test.
+    Apply analyzer settings to a subprocess environment.
+    """
+    if "asan" in os.environ.get("RUN_ANALYZER", ""):
+        asan_options = env.get("ASAN_OPTIONS", "")
+        if "detect_leaks" not in asan_options:
+            env["ASAN_OPTIONS"] = ":".join(
+                filter(
+                    None,
+                    [asan_options, "detect_leaks=1:detect_invalid_join=0"],
+                )
+            )
+        env["LSAN_OPTIONS"] = "suppressions={}".format(
+            os.path.join(sourcedir, "tests", "leaks.txt")
+        )
+    if "llvm-cov" in os.environ.get("RUN_ANALYZER", ""):
+        # continuous mode is only supported on mac right now
+        continuous = "%c" if sys.platform == "darwin" else ""
+        env["LLVM_PROFILE_FILE"] = f"coverage-%p{continuous}.profraw"
+    return env
 
-    When running under ASAN, we configure it to not intercept crash signals
-    so that our native crash handler can run and capture the crash.
+
+def crash_env(env):
+    """
+    Configure ASAN to not intercept crash signals, so that our native crash
+    handler can run and capture the crash.
     """
     # When running under ASAN, disable ASAN's signal handling so our crash
     # handler can run. ASAN would otherwise intercept SIGSEGV/SIGABRT/etc
@@ -321,8 +330,17 @@ def run_crash(tmp_path, exe, args, env, **kwargs):
             env = dict(env, ASAN_OPTIONS=f"{asan_opts}:{asan_signal_opts}")
         else:
             env = dict(env, ASAN_OPTIONS=asan_signal_opts)
+    return env
 
-    run(tmp_path, exe, args, expect_failure=True, env=env, **kwargs)
+
+def run_crash(tmp_path, exe, args, env, **kwargs):
+    """
+    Run a crash test.
+
+    When running under ASAN, we configure it to not intercept crash signals
+    so that our native crash handler can run and capture the crash.
+    """
+    return run(tmp_path, exe, args, expect_failure=True, env=crash_env(env), **kwargs)
 
 
 def check_output(*args, **kwargs):

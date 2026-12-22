@@ -40,4 +40,13 @@
 #include <sentry.h>
 #include <stdbool.h>
 
+#if (defined(__GNUC__) && (__GNUC__ >= 4))                                     \
+    || (defined(_MSC_VER) && defined(__clang__))
+#    define MUST_USE __attribute__((warn_unused_result))
+#elif defined(_MSC_VER) && (_MSC_VER >= 1700)
+#    define MUST_USE _Check_return_
+#else
+#    define MUST_USE
+#endif
+
 #endif
