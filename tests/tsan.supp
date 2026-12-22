@@ -3,3 +3,7 @@
 # the logging itself, but real usage calls sentry_init once per process and does not justify
 # a mutex acquisition on every log
 race:g_logger
+
+# Suppress race on breakpad's handler_port_ on macOS. Teardown clears it after telling the
+# handler thread to exit through a mach message, an ordering that TSan cannot see.
+race:google_breakpad::ExceptionHandler::Teardown

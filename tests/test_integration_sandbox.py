@@ -28,7 +28,7 @@ from .assertions import (
     assert_native_crash,
     wait_for_file,
 )
-from .conditions import has_native, is_android, is_qemu, is_wine, is_x86
+from .conditions import has_native, is_android, is_qemu, is_tsan, is_wine, is_x86
 
 macos_only = pytest.mark.skipif(
     not (has_native and sys.platform == "darwin" and not is_android),
@@ -159,6 +159,9 @@ def _run_sandboxed(app_dir, exe_name, args, env, expect_failure=False):
     # inside the bundle (dyld respects this even in sandbox for ad-hoc signed)
     run_env = dict(env)
     run_env["DYLD_LIBRARY_PATH"] = os.path.join(app_dir, "Contents", "MacOS")
+    if is_tsan:
+        # the sandbox blocks reading tests/tsan.supp, which TSan treats as fatal
+        run_env.pop("TSAN_OPTIONS", None)
 
     result = subprocess.run(
         [exe_path] + args,

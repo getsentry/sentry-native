@@ -189,6 +189,10 @@ jobs:
           - name: macOS 26 (xcode llvm)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
+          - name: macOS 26 (xcode llvm + tsan)
+            os: macos-26
+            SYSTEM_VERSION_COMPAT: 0
+            RUN_ANALYZER: tsan
           - name: macOS 15 (xcode llvm + universal)
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0
