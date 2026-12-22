@@ -150,6 +150,50 @@ translate_registers(CONTEXT *ctx, const sentry_stack_copy_t *copy)
 // threads, so the copy being read is kept here for the memory callback.
 static const sentry_stack_copy_t *g_read_copy = NULL;
 
+// The last regions `VirtualQuery` described. A walk reads the same few
+// regions many times, alternating between them, so most reads skip the query.
+#            define REGION_CACHE_SIZE 8
+typedef struct {
+    uintptr_t start;
+    uintptr_t end;
+    bool is_module;
+} memory_region_t;
+static memory_region_t g_regions[REGION_CACHE_SIZE];
+static size_t g_regions_next = 0;
+
+static void
+forget_regions(void)
+{
+    memset(g_regions, 0, sizeof(g_regions));
+    g_regions_next = 0;
+}
+
+// Whether `[addr, addr + size)` lies in memory mapped from a loaded module:
+// its code, read-only data and headers. A thread's stack never does.
+static bool
+is_module_memory(uintptr_t addr, size_t size)
+{
+    const memory_region_t *found = NULL;
+    for (size_t i = 0; i < REGION_CACHE_SIZE && !found; i++) {
+        if (addr >= g_regions[i].start && addr < g_regions[i].end) {
+            found = &g_regions[i];
+        }
+    }
+    if (!found) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery((LPCVOID)addr, &info, sizeof(info))) {
+            return false;
+        }
+        memory_region_t *slot = &g_regions[g_regions_next];
+        g_regions_next = (g_regions_next + 1) % REGION_CACHE_SIZE;
+        slot->start = (uintptr_t)info.BaseAddress;
+        slot->end = slot->start + info.RegionSize;
+        slot->is_module = info.Type == MEM_IMAGE;
+        found = slot;
+    }
+    return found->is_module && size <= found->end - addr;
+}
+
 static BOOL WINAPI
 read_copy_memory(HANDLE process, DWORD64 address, PVOID buffer, DWORD size,
     LPDWORD bytes_read)
@@ -164,7 +208,21 @@ read_copy_memory(HANDLE process, DWORD64 address, PVOID buffer, DWORD size,
     }
     const uintptr_t addr = (uintptr_t)address;
     if (!sentry__stack_copy_contains(copy, addr, (size_t)size)) {
-        return FALSE;
+        // Without unwind tables, `StackWalk64` also reads module code to see
+        // how a function uses the stack. A module unloaded meanwhile faults
+        // the copy, which then fails the read.
+        if (!is_module_memory(addr, size)) {
+            return FALSE;
+        }
+        __try {
+            memcpy(buffer, (const void *)addr, size);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return FALSE;
+        }
+        if (bytes_read) {
+            *bytes_read = size;
+        }
+        return TRUE;
     }
     memcpy(buffer, (const void *)addr, size);
     if (bytes_read) {
@@ -175,7 +233,7 @@ read_copy_memory(HANDLE process, DWORD64 address, PVOID buffer, DWORD size,
 
 // Unwinds the copied stack with DbgHelp after the thread is resumed. The read
 // callback keeps the walk inside the copy instead of following saved pointers
-// back onto the live stack.
+// back onto the live stack; only module memory is read in place.
 static size_t
 walk_copy(CONTEXT *ctx, const sentry_stack_copy_t *copy, void **ips,
     size_t max_frames)
@@ -197,6 +255,8 @@ walk_copy(CONTEXT *ctx, const sentry_stack_copy_t *copy, void **ips,
 
     size_t size = 0;
     g_read_copy = copy;
+    // Modules may have been loaded or unloaded since the last walk.
+    forget_regions();
     while (size < max_frames
         && StackWalk64(IMAGE_FILE_MACHINE_I386, GetCurrentProcess(),
             GetCurrentThread(), &frame, &walk, read_copy_memory,
