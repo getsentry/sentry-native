@@ -27,9 +27,13 @@ pytestmark = [
 ]
 
 # Where hangs are sampled into a flamegraph (`SENTRY_APP_HANG_CAN_SAMPLE`):
-# Linux without Android, and the tests do not run on Android with http. Under
-# Wine, Python runs on Linux but the executable is a Windows build.
-can_sample = sys.platform == "linux" and not is_wine
+# Linux without Android, and macOS; the tests do not run on Android with http.
+# Under Wine, Python runs on Linux but the executable is a Windows build.
+can_sample = (sys.platform == "linux" and not is_wine) or sys.platform == "darwin"
+
+# On Linux, each sample interrupts the hung thread's `nanosleep` (`EINTR`); on
+# macOS, the thread is suspended instead and its sleep goes on.
+interrupts_hang = sys.platform == "linux"
 
 # libunwind can't unwind past musl's system call wrappers, so a thread hung in
 # `nanosleep` is sampled with libc frames only.
@@ -96,6 +100,16 @@ def interrupted_count(stdout):
     return int(match.group(1))
 
 
+def assert_sampled(output):
+    """The watchdog sampled the fixture's hang. The fixture's heartbeats come
+    faster than the sampling threshold, so only the hang itself is sampled."""
+    assert b"app-hang: sampling the hung thread" in output.stderr
+    if interrupts_hang:
+        assert interrupted_count(output.stdout) >= min_samples
+    else:
+        assert interrupted_count(output.stdout) == 0
+
+
 def total_samples(flamegraph):
     nodes = flamegraph["nodes"]
     return sum(
@@ -125,7 +139,7 @@ def test_app_hang_http(cmake, httpserver):
     assert not flamegraph_items(envelope)
 
 
-@pytest.mark.skipif(not can_sample, reason="hang sampling is Linux only")
+@pytest.mark.skipif(not can_sample, reason="hang sampling is Linux and macOS only")
 def test_app_hang_flamegraph_http(cmake, httpserver):
     """With flamegraphs, the hung thread is sampled until the timeout, when
     the hang is sent, still hung, with a flamegraph instead of a stack."""
@@ -133,14 +147,15 @@ def test_app_hang_flamegraph_http(cmake, httpserver):
     httpserver.expect_request("/api/123456/envelope/").respond_with_data("OK")
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
 
-    stdout = run(
+    output = run(
         tmp_path,
         EXE,
         ["log", "app-hang", "app-hang-flamegraph"],
         env=env,
         stdout=subprocess.PIPE,
-    ).stdout
-    assert interrupted_count(stdout) >= min_samples
+        stderr=subprocess.PIPE,
+    )
+    assert_sampled(output)
 
     hangs = app_hang_events(received_envelopes(httpserver))
     assert len(hangs) == 1
@@ -197,7 +212,7 @@ def test_app_hang_flamegraph_unsupported(cmake, httpserver):
     assert not flamegraph_items(envelope)
 
 
-@pytest.mark.skipif(not can_sample, reason="hang sampling is Linux only")
+@pytest.mark.skipif(not can_sample, reason="hang sampling is Linux and macOS only")
 @pytest.mark.parametrize(
     "backend",
     [
@@ -231,20 +246,21 @@ def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
 
     with httpserver.wait(timeout=20) as waiting:
-        stdout = run_crash(
+        output = run_crash(
             tmp_path,
             EXE,
             ["log", "app-hang", "app-hang-long-sampling", "app-hang-crash"],
             env=env,
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             wait_for_daemon=backend == "native",
-        ).stdout
+        )
         # inproc and breakpad send the crash on the next run.
         run(tmp_path, EXE, ["log", "no-setup"], env=env)
     assert waiting.result
 
     # Sampling ran until the crash.
-    assert interrupted_count(stdout) >= min_samples
+    assert_sampled(output)
 
     envelopes = received_envelopes(httpserver)
     assert not app_hang_events(envelopes)
@@ -259,7 +275,7 @@ def test_app_hang_crash_during_sampling(cmake, httpserver, backend):
         ), "no crash was sent"
 
 
-@pytest.mark.skipif(not can_sample, reason="hang sampling is Linux only")
+@pytest.mark.skipif(not can_sample, reason="hang sampling is Linux and macOS only")
 def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     """Closing the SDK while a hang is being sampled doesn't wait for sampling
     to finish (here until the 60 s timeout). No hang can be sent before the
@@ -270,16 +286,17 @@ def test_app_hang_flamegraph_exit_during_sampling(cmake, httpserver):
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver))
 
     started = time.monotonic()
-    stdout = run(
+    output = run(
         tmp_path,
         EXE,
         ["log", "app-hang", "app-hang-long-sampling"],
         env=env,
         stdout=subprocess.PIPE,
-    ).stdout
+        stderr=subprocess.PIPE,
+    )
     elapsed = time.monotonic() - started
 
-    assert interrupted_count(stdout) >= min_samples
+    assert_sampled(output)
     # The hang lasts 5 s; waiting for the timeout would take a minute.
     assert elapsed < 30
     assert not app_hang_events(received_envelopes(httpserver))

@@ -625,7 +625,8 @@ SENTRY_TEST(app_hang_flamegraph_at_timeout)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    init_with_flamegraphs(&result, 100, fake_stackwalk);
+    // A 500 ms timeout leaves room for coarse timers (macOS CI runners).
+    init_with_flamegraphs(&result, 500, fake_stackwalk);
 
     // Sampled from the threshold (10 ms) and reported at the timeout, while
     // the hang goes on, as the snapshot is without flamegraphs.
@@ -638,9 +639,9 @@ SENTRY_TEST(app_hang_flamegraph_at_timeout)
     TEST_CHECK_STRING_EQUAL(result.filename, "flamegraph.json");
     TEST_CHECK_STRING_EQUAL(result.content_type, "application/json");
     TEST_CHECK(result.flamegraph_samples >= 2);
-    TEST_CHECK(result.hang_ms >= 100);
+    TEST_CHECK(result.hang_ms >= 500);
     // Not held back until the hang ends, which it never does.
-    TEST_CHECK(result.hang_ms < 2000);
+    TEST_CHECK(result.hang_ms < 3000);
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
@@ -693,13 +694,15 @@ SENTRY_TEST(app_hang_flamegraph_pause_drops_samples)
     SKIP_TEST();
 #endif
     flamegraph_result_t result;
-    // Without the pause, this hang would be reported at the 500 ms timeout.
-    init_with_flamegraphs(&result, 500, fake_stackwalk);
+    // Without the pause, this hang would be reported at the 1 s timeout, which
+    // a late wake-up on a slow machine cannot reach before the pause.
+    init_with_flamegraphs(&result, 1000, fake_stackwalk);
 
     sentry_app_hang_heartbeat();
     wait_for_first_sample();
     sentry_app_hang_pause();
-    sleep_ms(800);
+    // Past the timeout: a hang that was not dropped would have been sent.
+    sleep_ms(1500);
     TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
 
     sentry_close();
@@ -845,7 +848,8 @@ SENTRY_TEST(app_hang_flamegraph_huge_interval)
 }
 
 #if SENTRY_APP_HANG_CAN_SAMPLE                                                 \
-    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID))
+    && (defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)     \
+        || defined(SENTRY_PLATFORM_MACOS))
 SENTRY_THREAD_FN
 heartbeat_once(void *arg)
 {
@@ -858,7 +862,8 @@ heartbeat_once(void *arg)
 SENTRY_TEST(app_hang_flamegraph_thread_exits)
 {
 #if !SENTRY_APP_HANG_CAN_SAMPLE                                                \
-    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID))
+    || !(defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)    \
+        || defined(SENTRY_PLATFORM_MACOS))
     SKIP_TEST();
 #else
     // The watched thread exits: sampling stops and nothing is sent, even
@@ -876,6 +881,71 @@ SENTRY_TEST(app_hang_flamegraph_thread_exits)
 
     sentry_close();
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+#endif
+}
+
+#if defined(SENTRY_PLATFORM_MACOS)
+static volatile long g_plain_spinning;
+static void *g_spin_return_address;
+
+// Spins in a frame of its own, after recording where it returns to: the raw
+// return address the stackwalk must report for its caller's frame.
+__attribute__((noinline)) static void
+spin_in_helper(void)
+{
+    __atomic_store_n(
+        &g_spin_return_address, __builtin_return_address(0), __ATOMIC_RELEASE);
+    while (sentry__atomic_fetch(&g_plain_spinning)) {
+        volatile int x = 0;
+        for (int i = 0; i < 1000; i++) {
+            x += i;
+        }
+    }
+}
+
+SENTRY_THREAD_FN
+plain_spinner(void *arg)
+{
+    (void)arg;
+    spin_in_helper();
+    // Keeps the call above from becoming a tail call, which would leave no
+    // return address into this function.
+    __asm__ volatile("" ::: "memory");
+    return 0;
+}
+#endif
+
+SENTRY_TEST(app_hang_stackwalk_raw_return_addresses)
+{
+#if !defined(SENTRY_PLATFORM_MACOS)
+    SKIP_TEST();
+#else
+    // The unwinder subtracts 1 from return addresses; the stackwalk adds it
+    // back. The caller's frame must be the exact return address, on arm64 and
+    // x86_64 alike.
+    g_spin_return_address = NULL;
+    sentry__atomic_store(&g_plain_spinning, 1);
+    sentry_threadid_t thread;
+    TEST_ASSERT(sentry__thread_spawn(&thread, plain_spinner, NULL) == 0);
+    uint64_t tid = 0;
+    pthread_threadid_np(thread, &tid);
+    for (int i = 0;
+        i < 500 && !__atomic_load_n(&g_spin_return_address, __ATOMIC_ACQUIRE);
+        i++) {
+        sleep_ms(2);
+    }
+    void *ips[64];
+    const size_t n = sentry__thread_stackwalk(tid, ips, 64, 1000);
+    sentry__atomic_store(&g_plain_spinning, 0);
+    sentry__thread_join(thread);
+
+    TEST_ASSERT(!!g_spin_return_address);
+    TEST_MSG("return address: %p, frames: %zu", g_spin_return_address, n);
+    bool found = false;
+    for (size_t i = 1; i < n; i++) {
+        found = found || ips[i] == g_spin_return_address;
+    }
+    TEST_CHECK(found);
 #endif
 }
 
@@ -915,6 +985,29 @@ SENTRY_TEST(app_hang_thread_state)
         TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
     }
 #    endif
+#elif defined(SENTRY_PLATFORM_MACOS)
+    uint64_t self = 0;
+    pthread_threadid_np(NULL, &self);
+    TEST_CHECK(sentry__thread_state(self) == SENTRY_THREAD_RUNNABLE);
+    // No such thread: thread ids are never reused on macOS.
+    TEST_CHECK(sentry__thread_state(UINT64_MAX) == SENTRY_THREAD_GONE);
+    // A thread that exits after its port was kept for the next lookup.
+    sentry__atomic_store(&g_plain_spinning, 1);
+    sentry_threadid_t thread;
+    TEST_ASSERT(sentry__thread_spawn(&thread, plain_spinner, NULL) == 0);
+    uint64_t tid = 0;
+    pthread_threadid_np(thread, &tid);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_RUNNABLE);
+    sentry__atomic_store(&g_plain_spinning, 0);
+    sentry__thread_join(thread);
+    // The kernel removes the thread shortly after `pthread_join` returns.
+    for (int i = 0; i < 200 && sentry__thread_state(tid) != SENTRY_THREAD_GONE;
+        i++) {
+        sleep_ms(5);
+    }
+    TEST_CHECK(sentry__thread_state(tid) == SENTRY_THREAD_GONE);
+    sentry__thread_stackwalk_release();
 #else
     TEST_CHECK(sentry__thread_state(1) == SENTRY_THREAD_RUNNABLE);
 #endif
