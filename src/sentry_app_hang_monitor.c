@@ -15,6 +15,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(SENTRY_PLATFORM_WINDOWS)
+#    include <windows.h>
+#elif defined(SENTRY_PLATFORM_DARWIN)
+#    include <sys/sysctl.h>
+#    include <unistd.h>
+#endif
+
 #if SENTRY_APP_HANG_CAN_SAMPLE && defined(SENTRY_PLATFORM_MACOS)
 #    include <pthread.h>
 #    include <signal.h>
@@ -87,6 +94,14 @@ sentry__app_hang_monitor_set_stackwalk_fn(sentry__app_hang_stackwalk_fn fn)
     g_stackwalk_override = fn;
 }
 
+static long g_debugger_override = -1;
+
+void
+sentry__app_hang_monitor_set_debugger_attached(long attached)
+{
+    sentry__atomic_store(&g_debugger_override, attached);
+}
+
 // Everything below is the watchdog machinery, which only makes sense where a
 // platform thread stackwalker exists. On other platforms the public start/stop
 // are no-ops (see below) and these would be unused (which -Werror rejects), so
@@ -99,19 +114,98 @@ static sentry_mutex_t g_wait_mutex = SENTRY__MUTEX_INIT;
 static sentry_cond_t g_wait_cond;
 static uint64_t g_timeout_ms = 0;
 static bool g_attach_all_threads = false;
+// When the watchdog last resumed from a freeze of the whole process: system
+// sleep, a debugger break, a suspended process or VM. Time before it is not
+// hang time. Only the watchdog thread uses it.
+static uint64_t g_resumed_at = 0;
 
 // Waits up to `ms` for `sentry__app_hang_monitor_stop`. Checking the flag under
-// the lock that `stop` takes to signal means a stop is never missed.
-static void
+// the lock that `stop` takes to signal means a stop is never missed. Returns
+// the time after the wait: a wait that ended far later than asked means the
+// whole process was frozen, this thread included.
+static uint64_t
 watchdog_wait(uint64_t ms)
 {
     // Windows takes the timeout as a 32-bit `DWORD`.
     const uint32_t wait_ms = ms > UINT32_MAX ? UINT32_MAX : (uint32_t)ms;
+    const uint64_t before = sentry__monotonic_time();
     sentry__mutex_lock(&g_wait_mutex);
     if (sentry__app_hang_is_active()) {
         sentry__cond_wait_timeout(&g_wait_cond, &g_wait_mutex, wait_ms);
     }
     sentry__mutex_unlock(&g_wait_mutex);
+    const uint64_t now = sentry__monotonic_time();
+    if (now - before
+        > (uint64_t)wait_ms + SENTRY_APP_HANG_FREEZE_TOLERANCE_MS) {
+        SENTRY_DEBUGF("app-hang: resumed after %llu ms frozen, not counted as "
+                      "hang time",
+            (unsigned long long)(now - before - wait_ms));
+        g_resumed_at = now;
+    }
+    return now;
+}
+
+void
+sentry__app_hang_monitor_freeze(bool frozen)
+{
+    // The watchdog needs this lock to finish a wait, so holding it stops the
+    // watchdog as a freeze of the whole process would.
+    if (frozen) {
+        sentry__mutex_lock(&g_wait_mutex);
+    } else {
+        sentry__mutex_unlock(&g_wait_mutex);
+    }
+}
+
+// Whether the process resumed from a freeze less than `limit` ago, after the
+// heartbeat: a hang must then last `limit` again, counted from the resume.
+static bool
+resumed_within(uint64_t hb, uint64_t now, uint64_t limit)
+{
+    return g_resumed_at > hb && now - g_resumed_at < limit;
+}
+
+// When a hang that started with heartbeat `hb` started to count.
+static uint64_t
+hang_start(uint64_t hb)
+{
+    return g_resumed_at > hb ? g_resumed_at : hb;
+}
+
+// A hang while a debugger is attached is most likely a breakpoint or a step.
+static bool
+debugger_attached(void)
+{
+    const long override = sentry__atomic_fetch(&g_debugger_override);
+    if (override >= 0) {
+        return override != 0;
+    }
+#    if defined(SENTRY_PLATFORM_WINDOWS)
+    return IsDebuggerPresent() != 0;
+#    elif defined(SENTRY_PLATFORM_DARWIN)
+    struct kinfo_proc info;
+    memset(&info, 0, sizeof(info));
+    int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
+    size_t size = sizeof(info);
+    return sysctl(mib, sizeof(mib) / sizeof(mib[0]), &info, &size, NULL, 0) == 0
+        && (info.kp_proc.p_flag & P_TRACED) != 0;
+#    elif defined(SENTRY_PLATFORM_LINUX)
+    FILE *status = fopen("/proc/self/status", "r");
+    if (!status) {
+        return false;
+    }
+    char line[256];
+    long tracer = 0;
+    while (fgets(line, sizeof(line), status)) {
+        if (sscanf(line, "TracerPid: %ld", &tracer) == 1) {
+            break;
+        }
+    }
+    fclose(status);
+    return tracer != 0;
+#    else
+    return false;
+#    endif
 }
 
 static size_t
@@ -250,6 +344,7 @@ typedef enum {
     SAMPLING_PAUSED,
     SAMPLING_STOPPED,
     SAMPLING_THREAD_GONE,
+    SAMPLING_FROZEN,
 } sampling_end_t;
 
 // `a + b`, or the largest time if that overflows: options such as a huge
@@ -271,7 +366,8 @@ sample_hang(uint64_t hb, uint64_t tid)
     SENTRY_DEBUG("app-hang: sampling the hung thread");
     sentry__app_hang_flamegraph_clear(g_flamegraph);
     g_first_count = 0;
-    const uint64_t deadline = add_ms(hb, g_timeout_ms);
+    const uint64_t deadline = add_ms(hang_start(hb), g_timeout_ms);
+    const uint64_t resumed_at = g_resumed_at;
     uint64_t next = sentry__monotonic_time();
     for (;;) {
         void *ips[SENTRY_APP_HANG_MAX_FRAMES];
@@ -333,6 +429,9 @@ sample_hang(uint64_t hb, uint64_t tid)
             // Wake at the timeout if it comes before the next sample.
             const uint64_t wake = sampled && deadline < next ? deadline : next;
             watchdog_wait(wake > now ? wake - now : 1);
+            if (g_resumed_at != resumed_at) {
+                return SAMPLING_FROZEN;
+            }
         }
     }
 }
@@ -383,8 +482,9 @@ send_sampled_hang(uint64_t tid, uint64_t hang_time_ms)
 }
 
 // Samples one hang and reports it, as the snapshot would be: once it reaches
-// `app_hang_timeout`, while still hung.
-static void
+// `app_hang_timeout`, while still hung. Returns false if the hang should be
+// looked at again.
+static bool
 sample_and_report(sentry_app_hang_latch_t latch)
 {
     const uint64_t hb = latch.last_heartbeat_ms;
@@ -396,7 +496,7 @@ sample_and_report(sentry_app_hang_latch_t latch)
         break;
     case SAMPLING_TIMEOUT_REACHED:
         send_sampled_hang(latch.target_tid,
-            sentry__monotonic_time() - latch.last_heartbeat_ms);
+            sentry__monotonic_time() - hang_start(latch.last_heartbeat_ms));
         break;
     case SAMPLING_PAUSED:
         SENTRY_DEBUG("app-hang: paused while sampling, dropping samples");
@@ -407,7 +507,12 @@ sample_and_report(sentry_app_hang_latch_t latch)
     case SAMPLING_THREAD_GONE:
         SENTRY_DEBUG("app-hang: the watched thread exited, dropping samples");
         break;
+    case SAMPLING_FROZEN:
+        // The samples may span the freeze: start over, from the resume.
+        SENTRY_DEBUG("app-hang: frozen while sampling, dropping samples");
+        return false;
     }
+    return true;
 }
 
 static void
@@ -479,7 +584,7 @@ next_wait_ms(uint64_t last_fired_hb)
                 ? g_threshold_ms
                 : SENTRY_APP_HANG_POLL_MS;
         }
-        const uint64_t start_at = add_ms(hb, g_threshold_ms);
+        const uint64_t start_at = add_ms(hang_start(hb), g_threshold_ms);
         const uint64_t now = sentry__monotonic_time();
         if (start_at <= now) {
             return 1;
@@ -522,7 +627,9 @@ worker(void *arg)
 #    endif
     uint64_t last_fired_hb = 0;
     while (sentry__app_hang_is_active()) {
-        watchdog_wait(next_wait_ms(last_fired_hb));
+        // The time right after the wait, which also notices a freeze: reading
+        // it later could include a freeze that the wait did not see.
+        const uint64_t now = watchdog_wait(next_wait_ms(last_fired_hb));
 
         if (!sentry__app_hang_is_active()) {
             break;
@@ -539,33 +646,43 @@ worker(void *arg)
         }
 
         const sentry_app_hang_latch_t latch = sentry__app_hang_current_latch();
-        uint64_t now = sentry__monotonic_time();
+        const uint64_t hb = latch.last_heartbeat_ms;
+#    if SENTRY_APP_HANG_CAN_SAMPLE
+        const uint64_t limit = g_sampling ? g_threshold_ms : g_timeout_ms;
+#    else
+        const uint64_t limit = g_timeout_ms;
+#    endif
+        if (resumed_within(hb, now, limit)
+            || !sentry__app_hang_should_capture(
+                hb, now, limit, last_fired_hb)) {
+            continue;
+        }
+        if (debugger_attached()) {
+            SENTRY_DEBUG("app-hang: a debugger is attached, not reporting "
+                         "this hang");
+            last_fired_hb = hb;
+            continue;
+        }
 #    if SENTRY_APP_HANG_CAN_SAMPLE
         if (g_sampling) {
-            if (sentry__app_hang_should_capture(latch.last_heartbeat_ms, now,
-                    g_threshold_ms, last_fired_hb)) {
-                sample_and_report(latch);
-                last_fired_hb = latch.last_heartbeat_ms;
+            if (sample_and_report(latch)) {
+                last_fired_hb = hb;
             }
             continue;
         }
 #    endif
-        if (sentry__app_hang_should_capture(
-                latch.last_heartbeat_ms, now, g_timeout_ms, last_fired_hb)) {
-            // Bail if disarmed. Keeps duplicate reporting window minimal
-            if (!sentry__app_hang_is_active()) {
-                break;
-            }
-            if (sentry__app_hang_is_paused()) {
-                continue;
-            }
-            // Only mark this freeze as fired when an event was actually
-            // captured. A transient stackwalk failure (0 frames) must not
-            // suppress retries while the thread remains stuck.
-            if (app_hang_capture(
-                    now - latch.last_heartbeat_ms, latch.target_tid)) {
-                last_fired_hb = latch.last_heartbeat_ms;
-            }
+        // Bail if disarmed. Keeps duplicate reporting window minimal
+        if (!sentry__app_hang_is_active()) {
+            break;
+        }
+        if (sentry__app_hang_is_paused()) {
+            continue;
+        }
+        // Only mark this freeze as fired when an event was actually
+        // captured. A transient stackwalk failure (0 frames) must not
+        // suppress retries while the thread remains stuck.
+        if (app_hang_capture(now - hang_start(hb), latch.target_tid)) {
+            last_fired_hb = hb;
         }
     }
 #    if defined(SENTRY_PLATFORM_MACOS) || defined(SENTRY_PLATFORM_WINDOWS)
@@ -582,6 +699,7 @@ sentry__app_hang_monitor_start(const sentry_options_t *options)
     }
 
     g_timeout_ms = options->app_hang_timeout;
+    g_resumed_at = 0;
     g_attach_all_threads = options->app_hang_thread_stackwalk_mode
         == SENTRY_THREAD_STACKWALK_MODE_ALL;
 #    if !SENTRY_HAS_THREAD_LIST
@@ -658,6 +776,12 @@ sentry__app_hang_monitor_start(const sentry_options_t *options)
 void
 sentry__app_hang_monitor_stop(void)
 {
+}
+
+void
+sentry__app_hang_monitor_freeze(bool frozen)
+{
+    (void)frozen;
 }
 
 #endif // SENTRY_HAS_THREAD_STACKWALK
