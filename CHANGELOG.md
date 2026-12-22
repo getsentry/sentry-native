@@ -15,6 +15,7 @@
 - Add `sentry_options_set_installation_id` to override or disable the persisted installation ID, which is used as the default user ID of events and the distinct ID of sessions. ([#2312](https://github.com/getsentry/sentry-native/pull/2312))
 - Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
 - Report device and app memory in captured events and in crashes. ([#2378](https://github.com/getsentry/sentry-native/pull/2378))
+- Add an experimental flamegraph mode for app-hang events: `sentry_options_set_app_hang_mode(opts, SENTRY_APP_HANG_MODE_FLAMEGRAPH)` samples the hung thread and attaches a flamegraph. Linux, macOS and Windows (MSVC/ClangCL). ([#2383](https://github.com/getsentry/sentry-native/pull/2383), [#2384](https://github.com/getsentry/sentry-native/pull/2384), [#2400](https://github.com/getsentry/sentry-native/pull/2400), [#2405](https://github.com/getsentry/sentry-native/pull/2405), [#2406](https://github.com/getsentry/sentry-native/pull/2406), [#2411](https://github.com/getsentry/sentry-native/pull/2411))
 
 **Fixes**:
 
@@ -28,6 +29,7 @@
 - Windows: send TUS attachment uploads to the upload location's host instead of the DSN host. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
 - Chunk TUS attachment uploads without requiring all chunk size headers. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
 - Restart TUS attachment uploads with an expired upload location instead of dropping the attachment. ([#2362](https://github.com/getsentry/sentry-native/pull/2362))
+- Windows: app-hang snapshots copy the hung thread's stack and walk the copy after resuming it, so the thread is paused for less time and the walk can't deadlock on a lock the thread holds. ([#2406](https://github.com/getsentry/sentry-native/pull/2406), [#2411](https://github.com/getsentry/sentry-native/pull/2411))
 - Native/Windows: end the session as crashed and report `sentry_get_crashed_last_run()` for crashes captured via WER. ([#2359](https://github.com/getsentry/sentry-native/pull/2359))
 - Native: fix PAC-signed return addresses in out-of-process crashes on arm64 Linux and Android. ([#2360](https://github.com/getsentry/sentry-native/pull/2360))
 - Native/Windows: fix the crash context of fast-fails captured via WER when another thread crashes concurrently. ([#2363](https://github.com/getsentry/sentry-native/pull/2363))
