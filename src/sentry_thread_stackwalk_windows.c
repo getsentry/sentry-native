@@ -9,6 +9,9 @@
 
 #    include <string.h>
 #    include <windows.h>
+#    if SENTRY_STACKWALK_FROM_COPY && defined(_M_IX86)
+#        include <dbghelp.h>
+#    endif
 
 #    if SENTRY_HAS_THREAD_LIST
 #        include <tlhelp32.h>
@@ -16,6 +19,9 @@
 
 #    if SENTRY_STACKWALK_FROM_COPY
 #        include "sentry_stack_copy.h"
+#        if defined(_M_IX86)
+#            include "sentry_windows_dbghelp.h"
+#        endif
 
 #        ifdef __clang__
 #            pragma clang diagnostic push
@@ -25,8 +31,8 @@
 // The innermost part of the stack that is copied for each walk. Deeper stacks
 // lose their outermost frames.
 #        define STACK_COPY_CAPACITY (512 * 1024)
-// Zeros after each copy: `RtlVirtualUnwind` reads a little past the last frame
-// it unwinds, and reading zeros there ends the walk without a fault.
+// Zeros after each copy: the unwinders read a little past the last frame they
+// unwind, and reading zeros there ends the walk without a fault.
 #        define STACK_COPY_TAIL (64 * 1024)
 
 // Reserved on the first walk and kept until `sentry__thread_stackwalk_release`:
@@ -58,25 +64,39 @@ stack_copy_buffer(void)
     return g_stack_copy_buffer;
 }
 
+static uintptr_t
+context_stack_pointer(const CONTEXT *ctx)
+{
+#        if defined(_M_ARM64)
+    return (uintptr_t)ctx->Sp;
+#        elif defined(_M_IX86)
+    return (uintptr_t)ctx->Esp;
+#        else
+    return (uintptr_t)ctx->Rsp;
+#        endif
+}
+
+#        if !defined(_M_IX86)
 static DWORD64 *
 stack_pointer(CONTEXT *ctx)
 {
-#        if defined(_M_ARM64)
+#            if defined(_M_ARM64)
     return &ctx->Sp;
-#        else
+#            else
     return &ctx->Rsp;
-#        endif
+#            endif
 }
 
 static DWORD64 *
 instruction_pointer(CONTEXT *ctx)
 {
-#        if defined(_M_ARM64)
+#            if defined(_M_ARM64)
     return &ctx->Pc;
-#        else
+#            else
     return &ctx->Rip;
-#        endif
+#            endif
 }
+#        endif
 
 // Points the registers that hold addresses in the copied range into the copy.
 static void
@@ -92,6 +112,25 @@ translate_registers(CONTEXT *ctx, const sentry_stack_copy_t *copy)
 #            endif
         *reg = sentry__stack_copy_translate(copy, (uintptr_t)*reg);
     }
+#        elif defined(_M_ARM64EC)
+    // ARM64EC overlays an ARM64 register view on the x64 context. Translate
+    // every available ARM64 register, including those not visible as x64
+    // registers, but not Lr or Pc since they hold code addresses.
+    ARM64EC_NT_CONTEXT *ec = (ARM64EC_NT_CONTEXT *)ctx;
+    DWORD64 *regs[] = { &ec->X0, &ec->X1, &ec->X2, &ec->X3, &ec->X4, &ec->X5,
+        &ec->X6, &ec->X7, &ec->X8, &ec->X9, &ec->X10, &ec->X11, &ec->X12,
+        &ec->X15, &ec->X19, &ec->X20, &ec->X21, &ec->X22, &ec->X25, &ec->X26,
+        &ec->X27, &ec->Fp };
+    for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        *regs[i] = sentry__stack_copy_translate(copy, (uintptr_t)*regs[i]);
+    }
+#        elif defined(_M_IX86)
+    DWORD *regs[] = { &ctx->Eax, &ctx->Ebx, &ctx->Ecx, &ctx->Edx, &ctx->Esi,
+        &ctx->Edi, &ctx->Ebp, &ctx->Esp };
+    for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        *regs[i]
+            = (DWORD)sentry__stack_copy_translate(copy, (uintptr_t)*regs[i]);
+    }
 #        else
     DWORD64 *regs[] = { &ctx->Rax, &ctx->Rcx, &ctx->Rdx, &ctx->Rbx, &ctx->Rbp,
         &ctx->Rsi, &ctx->Rdi, &ctx->R8, &ctx->R9, &ctx->R10, &ctx->R11,
@@ -100,10 +139,134 @@ translate_registers(CONTEXT *ctx, const sentry_stack_copy_t *copy)
         *regs[i] = sentry__stack_copy_translate(copy, (uintptr_t)*regs[i]);
     }
 #        endif
+#        if !defined(_M_IX86)
     DWORD64 *sp = stack_pointer(ctx);
     *sp = sentry__stack_copy_translate(copy, (uintptr_t)*sp);
+#        endif
 }
 
+#        if defined(_M_IX86)
+// `StackWalk64` has no user data parameter, and only the watchdog thread walks
+// threads, so the copy being read is kept here for the memory callback.
+static const sentry_stack_copy_t *g_read_copy = NULL;
+
+// The last regions `VirtualQuery` described. A walk reads the same few
+// regions many times, alternating between them, so most reads skip the query.
+#            define REGION_CACHE_SIZE 8
+typedef struct {
+    uintptr_t start;
+    uintptr_t end;
+    bool is_module;
+} memory_region_t;
+static memory_region_t g_regions[REGION_CACHE_SIZE];
+static size_t g_regions_next = 0;
+
+static void
+forget_regions(void)
+{
+    memset(g_regions, 0, sizeof(g_regions));
+    g_regions_next = 0;
+}
+
+// Whether `[addr, addr + size)` lies in memory mapped from a loaded module:
+// its code, read-only data and headers. A thread's stack never does.
+static bool
+is_module_memory(uintptr_t addr, size_t size)
+{
+    const memory_region_t *found = NULL;
+    for (size_t i = 0; i < REGION_CACHE_SIZE && !found; i++) {
+        if (addr >= g_regions[i].start && addr < g_regions[i].end) {
+            found = &g_regions[i];
+        }
+    }
+    if (!found) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery((LPCVOID)addr, &info, sizeof(info))) {
+            return false;
+        }
+        memory_region_t *slot = &g_regions[g_regions_next];
+        g_regions_next = (g_regions_next + 1) % REGION_CACHE_SIZE;
+        slot->start = (uintptr_t)info.BaseAddress;
+        slot->end = slot->start + info.RegionSize;
+        slot->is_module = info.Type == MEM_IMAGE;
+        found = slot;
+    }
+    return found->is_module && size <= found->end - addr;
+}
+
+static BOOL WINAPI
+read_copy_memory(HANDLE process, DWORD64 address, PVOID buffer, DWORD size,
+    LPDWORD bytes_read)
+{
+    (void)process;
+    if (bytes_read) {
+        *bytes_read = 0;
+    }
+    const sentry_stack_copy_t *copy = g_read_copy;
+    if (!copy || address > (DWORD64)UINTPTR_MAX) {
+        return FALSE;
+    }
+    const uintptr_t addr = (uintptr_t)address;
+    if (!sentry__stack_copy_contains(copy, addr, (size_t)size)) {
+        // Without unwind tables, `StackWalk64` also reads module code to see
+        // how a function uses the stack. A module unloaded meanwhile faults
+        // the copy, which then fails the read.
+        if (!is_module_memory(addr, size)) {
+            return FALSE;
+        }
+        __try {
+            memcpy(buffer, (const void *)addr, size);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return FALSE;
+        }
+        if (bytes_read) {
+            *bytes_read = size;
+        }
+        return TRUE;
+    }
+    memcpy(buffer, (const void *)addr, size);
+    if (bytes_read) {
+        *bytes_read = size;
+    }
+    return TRUE;
+}
+
+// Unwinds the copied stack with DbgHelp after the thread is resumed. The read
+// callback keeps the walk inside the copy instead of following saved pointers
+// back onto the live stack; only module memory is read in place.
+static size_t
+walk_copy(CONTEXT *ctx, const sentry_stack_copy_t *copy, void **ips,
+    size_t max_frames)
+{
+    if (max_frames == 0) {
+        return 0;
+    }
+    sentry__init_dbghelp();
+
+    CONTEXT walk = *ctx;
+    STACKFRAME64 frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.AddrPC.Offset = walk.Eip;
+    frame.AddrFrame.Offset = walk.Ebp;
+    frame.AddrStack.Offset = walk.Esp;
+    frame.AddrPC.Mode = AddrModeFlat;
+    frame.AddrFrame.Mode = AddrModeFlat;
+    frame.AddrStack.Mode = AddrModeFlat;
+
+    size_t size = 0;
+    g_read_copy = copy;
+    // Modules may have been loaded or unloaded since the last walk.
+    forget_regions();
+    while (size < max_frames
+        && StackWalk64(IMAGE_FILE_MACHINE_I386, GetCurrentProcess(),
+            GetCurrentThread(), &frame, &walk, read_copy_memory,
+            SymFunctionTableAccess64, SymGetModuleBase64, NULL)) {
+        ips[size++] = (void *)(uintptr_t)frame.AddrPC.Offset;
+    }
+    g_read_copy = NULL;
+    return size;
+}
+#        else
 // Unwinds the copied stack with the unwind tables, as
 // `sentry__unwind_stack_dbghelp` does for a live context, and stops when the
 // stack pointer leaves the copy. Frame addresses are raw return addresses.
@@ -111,6 +274,10 @@ static size_t
 walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
     size_t max_frames)
 {
+#            if defined(_M_ARM64EC)
+    // RtlVirtualUnwind faults on the extended state this copy lacks
+    walk->ContextFlags &= ~(CONTEXT_XSTATE & ~CONTEXT_AMD64);
+#            endif
     DWORD64 *ip = instruction_pointer(walk);
     DWORD64 *sp = stack_pointer(walk);
     size_t size = 0;
@@ -118,19 +285,21 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
         return 0;
     }
     ips[size++] = (void *)(uintptr_t)*ip;
-#        if defined(_MSC_VER)
-#            pragma warning(push)
-#            pragma warning(disable : 6320) // guards against corrupt frames
-#        endif
+#            if defined(_MSC_VER)
+#                pragma warning(push)
+#                pragma warning(disable : 6320) // guards against corrupt frames
+#            endif
     while (size < max_frames) {
         DWORD64 control_pc = *ip;
-#        if defined(_M_ARM64)
+#            if defined(_M_ARM64)
         // Use the call instruction for the lookup, keeping frame PCs raw.
         if (walk->ContextFlags & CONTEXT_UNWOUND_TO_CALL) {
             control_pc -= 4;
         }
+#            endif
+#            if defined(_M_ARM64) || defined(_M_ARM64EC)
         const DWORD64 previous_ip = *ip;
-#        endif
+#            endif
         DWORD64 image_base = 0;
         PRUNTIME_FUNCTION entry = NULL;
         __try {
@@ -148,19 +317,25 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 break;
             }
+#            if defined(_M_ARM64EC)
+        } else if (RtlIsEcCode(walk->Rip)) {
+            // ARM64EC leaf functions return through LR as on ARM64
+            walk->Rip = ((ARM64EC_NT_CONTEXT *)walk)->Lr;
+            walk->ContextFlags |= CONTEXT_UNWOUND_TO_CALL;
+#            endif
         } else {
             // A leaf function without unwind info.
-#        if defined(_M_ARM64)
+#            if defined(_M_ARM64)
             walk->Pc = walk->Lr;
             walk->ContextFlags |= CONTEXT_UNWOUND_TO_CALL;
-#        else
+#            else
             if (!sentry__stack_copy_contains(
                     copy, (uintptr_t)walk->Rsp, sizeof(DWORD64))) {
                 break;
             }
             walk->Rip = *(const DWORD64 *)(uintptr_t)walk->Rsp;
             walk->Rsp += sizeof(DWORD64);
-#        endif
+#            endif
         }
         // The frame's return address was read from the copy only if the new
         // stack pointer is still within it.
@@ -168,26 +343,27 @@ walk_copy(CONTEXT *walk, const sentry_stack_copy_t *copy, void **ips,
             break;
         }
         if (!*ip || *ip < 0x1000
-#        if defined(_M_AMD64)
+#            if defined(_M_AMD64)
             || *ip > 0x00007FFFFFFFFFFFULL
-#        endif
+#            endif
         ) {
             break;
         }
-#        if defined(_M_ARM64)
+#            if defined(_M_ARM64) || defined(_M_ARM64EC)
         if (*sp < previous_sp || (*sp == previous_sp && *ip == previous_ip)) {
-#        else
+#            else
         if (*sp <= previous_sp) {
-#        endif
+#            endif
             break;
         }
         ips[size++] = (void *)(uintptr_t)*ip;
     }
-#        if defined(_MSC_VER)
-#            pragma warning(pop)
-#        endif
+#            if defined(_MSC_VER)
+#                pragma warning(pop)
+#            endif
     return size;
 }
+#        endif
 
 #        ifdef __clang__
 #            pragma clang diagnostic pop
@@ -327,7 +503,7 @@ sentry__thread_stackwalk(
             // while a function's prologue moves it there, before the first
             // write grows the stack. Touching that page from another thread
             // would also use up the guard the thread needs to grow.
-            const uintptr_t sp = (uintptr_t)*stack_pointer(&ctx);
+            const uintptr_t sp = context_stack_pointer(&ctx);
             MEMORY_BASIC_INFORMATION region;
             if (VirtualQuery((void *)sp, &region, sizeof(region))
                 && region.State == MEM_COMMIT
@@ -352,8 +528,8 @@ sentry__thread_stackwalk(
             // GetCurrentThread() (the watchdog's pseudo-handle), not the
             // suspended target thread. The walk is CONTEXT-driven and reads
             // the target's stack from the shared process address space, so
-            // the captured IPs are correct on x86 and ARM64EC, which walk in
-            // place. x64 and ARM64 walk a copy instead.
+            // the captured IPs are correct on the Windows builds that walk in
+            // place. The stack-copy builds walk a copy instead.
             n = sentry_unwind_stack_from_ucontext(&s, ips, max);
 #    endif // SENTRY_STACKWALK_FROM_COPY
         } else {

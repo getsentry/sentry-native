@@ -175,9 +175,116 @@ SENTRY_TEST(thread_stackwalk_deep_stack)
     TEST_CHECK(n < DEEP_FRAMES);
     TEST_CHECK(n >= 2 && ips[n - 1] == ips[n - 2]);
 #    else
-    // In place (x86, ARM64EC, MinGW, Xbox): the live stack is walked, so its
-    // outermost frames are the thread's start, not the recursion.
+    // In place (MinGW, Xbox): the live stack is walked, so its outermost
+    // frames are the thread's start, not the recursion.
     TEST_CHECK(n >= 64);
 #    endif
+#endif
+}
+
+#if defined(SENTRY_PLATFORM_WINDOWS) && SENTRY_HAS_THREAD_STACKWALK
+static volatile long g_sleep_ready;
+static HANDLE g_sleep_release;
+
+static NOINLINE void
+sleeping_frame(void)
+{
+    sentry__atomic_store(&g_sleep_ready, 1);
+    // One long wait, as in a real hang: a thread caught on its way in or out
+    // of a wait can have a shorter stack on x86.
+    WaitForSingleObject(g_sleep_release, INFINITE);
+}
+
+static NOINLINE void
+calls_sleeping_frame(void)
+{
+    sleeping_frame();
+    // Used after the call, so it is not a tail call.
+    sentry__atomic_fetch(&g_sleep_ready);
+}
+
+SENTRY_THREAD_FN
+sleeping_thread(void *arg)
+{
+    (void)arg;
+    calls_sleeping_frame();
+    return 0;
+}
+
+static bool
+in_this_module(void *ip)
+{
+    HMODULE self = NULL;
+    HMODULE module = NULL;
+    const DWORD flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+        | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    return GetModuleHandleExW(flags, (LPCWSTR)(void *)sleeping_frame, &self)
+        && GetModuleHandleExW(flags, (LPCWSTR)ip, &module) && module == self;
+}
+
+// Whether the walk got past the test's own frames into the system code that
+// started the thread. How many own frames there are depends on the compiler.
+static bool
+reaches_thread_start(void **ips, size_t n)
+{
+    bool seen_own = false;
+    for (size_t i = 0; i < n; i++) {
+        if (in_this_module(ips[i])) {
+            seen_own = true;
+        } else if (seen_own) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Walks a fresh thread that waits inside system code.
+static bool
+walk_sleeping_thread(size_t *frames)
+{
+    *frames = 0;
+    sentry__atomic_store(&g_sleep_ready, 0);
+    g_sleep_release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!g_sleep_release) {
+        return false;
+    }
+    sentry_threadid_t thread;
+    if (sentry__thread_spawn(&thread, sleeping_thread, NULL) != 0) {
+        CloseHandle(g_sleep_release);
+        return false;
+    }
+    for (int i = 0; i < 500 && !sentry__atomic_fetch(&g_sleep_ready); i++) {
+        Sleep(10);
+    }
+    // Lets the thread get into the wait.
+    Sleep(100);
+    void *ips[64];
+    *frames = sentry__thread_stackwalk(
+        (uint64_t)GetThreadId(thread), ips, 64, 1000);
+    const bool reached = reaches_thread_start(ips, *frames);
+    SetEvent(g_sleep_release);
+    sentry__thread_join(thread);
+    sentry__thread_free(&thread);
+    CloseHandle(g_sleep_release);
+    return reached;
+}
+#endif
+
+SENTRY_TEST(thread_stackwalk_through_system_code)
+{
+#if !defined(SENTRY_PLATFORM_WINDOWS) || !SENTRY_HAS_THREAD_STACKWALK
+    SKIP_TEST();
+#else
+    // The thread's callers must be found below the system code it waits in:
+    // on x86 that needs the system code to be read (#2411). DbgHelp's x86
+    // unwinding still stops early for some threads, so a few are tried.
+    size_t frames[3] = { 0, 0, 0 };
+    bool reached = false;
+    for (int i = 0; i < 3 && !reached; i++) {
+        reached = walk_sleeping_thread(&frames[i]);
+    }
+    TEST_CHECK_(reached,
+        "no walk reached the thread start (frames per thread: %zu %zu %zu)",
+        frames[0], frames[1], frames[2]);
 #endif
 }
