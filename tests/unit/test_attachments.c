@@ -448,6 +448,10 @@ SENTRY_TEST(attachment_properties)
         attachment, SENTRY_ATTACHMENT_TYPE_VIEW_HIERARCHY);
     TEST_CHECK_STRING_EQUAL(
         sentry__attachment_get_content_type(attachment), "application/json");
+    sentry_attachment_set_content_type(attachment, NULL);
+    sentry_attachment_set_type(attachment, SENTRY_ATTACHMENT_TYPE_FLAMEGRAPH);
+    TEST_CHECK_STRING_EQUAL(
+        sentry__attachment_get_content_type(attachment), "application/json");
     sentry_value_decref(attachment);
 
     attachment = sentry_attachment_from_bytes("data", 4, "original.txt");

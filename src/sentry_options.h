@@ -97,6 +97,9 @@ struct sentry_options_s {
     bool enable_app_hang_tracking;
     uint64_t app_hang_timeout;
     int app_hang_thread_stackwalk_mode; // sentry_thread_stackwalk_mode_t
+    int app_hang_mode; // sentry_app_hang_mode_t
+    uint64_t app_hang_sampling_threshold;
+    uint64_t app_hang_sampling_interval;
     bool http_retry;
     bool send_client_reports;
     bool enable_large_attachments;
