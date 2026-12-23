@@ -1437,6 +1437,9 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "crash")) {
         sentry_crash();
     }
+    if (has_arg(argc, argv, "noreturn-crash")) {
+        trigger_noreturn_crash();
+    }
 #ifdef SENTRY_PLATFORM_LINUX
     if (has_arg(argc, argv, "crash-high-address")) {
 #    ifdef MAP_FIXED_NOREPLACE
@@ -1488,9 +1491,6 @@ main(int argc, char **argv)
         _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
         abort();
-    }
-    if (has_arg(argc, argv, "noreturn-crash")) {
-        trigger_noreturn_crash();
     }
 #ifdef SENTRY_PLATFORM_UNIX
     if (has_arg(argc, argv, "raise")) {
