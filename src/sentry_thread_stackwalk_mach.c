@@ -11,6 +11,31 @@
 #    include <stdbool.h>
 #    include <string.h>
 
+#    if defined(__aarch64__)
+#        include <libunwind.h>
+#        include <mach-o/compact_unwind_encoding.h>
+#        include <mach/mach_vm.h>
+
+// As in the unwinder: drop pointer-authentication bits.
+#        define STRIP_PAC(addr) ((uintptr_t)(addr) & 0x7fffffffffffull)
+
+// Whether the function at `pc` keeps a frame record, from its compact unwind
+// encoding. Not while the thread is suspended: the lookup may take dyld's lock.
+static bool
+keeps_frame_record(uintptr_t pc)
+{
+    unw_context_t context;
+    unw_cursor_t cursor;
+    unw_proc_info_t info;
+    // Setting the IP makes libunwind look up the function at `pc`.
+    return unw_getcontext(&context) == 0
+        && unw_init_local(&cursor, &context) == 0
+        && unw_set_reg(&cursor, UNW_REG_IP, pc) == 0
+        && unw_get_proc_info(&cursor, &info) == 0
+        && (info.format & UNWIND_ARM64_MODE_MASK) == UNWIND_ARM64_MODE_FRAME;
+}
+#    endif
+
 // The port of the thread with this id, to be deallocated by the caller, or
 // `MACH_PORT_NULL` if there is no such thread (it exited) or the threads
 // cannot be listed (`*listed` is then false). Kernel calls only.
@@ -109,6 +134,10 @@ sentry__thread_stackwalk(
 
     size_t n = 0;
     kern_return_t kr = KERN_SUCCESS;
+#    if defined(__aarch64__)
+    uintptr_t lr = 0;
+    uintptr_t saved_lr = 0;
+#    endif
     const kern_return_t suspended = thread_suspend(target);
     if (suspended == KERN_SUCCESS) {
         // Capture register state into a ucontext and unwind via the existing
@@ -136,9 +165,40 @@ sentry__thread_stackwalk(
             memset(&s, 0, sizeof(s));
             s.user_context = &uc;
             n = sentry_unwind_stack_from_ucontext(&s, ips, max);
+#    if defined(__aarch64__)
+            // The link register and the return address saved in the frame
+            // record at fp, read the way the unwinder reads them.
+            lr = STRIP_PAC(arm_thread_state64_get_lr(mctx.__ss));
+            uintptr_t record[2];
+            mach_vm_size_t size = 0;
+            if (mach_vm_read_overwrite(task,
+                    STRIP_PAC(arm_thread_state64_get_fp(mctx.__ss)),
+                    sizeof(record), (mach_vm_address_t)record, &size)
+                    == KERN_SUCCESS
+                && size == sizeof(record)) {
+                saved_lr = STRIP_PAC(record[1]);
+            }
+#    endif
         }
         thread_resume(target); // ALWAYS resume
     }
+#    if defined(__aarch64__)
+    // The unwinder reports the link register as the caller of the sampled
+    // function. That holds while the function has no frame record of its own.
+    // Once it has one and has made a call, the register is stale: it points
+    // back into the function itself, and the walk from fp already reported the
+    // real caller. A different saved value tells the unwinder walked from fp;
+    // without a readable record, the register is all there is.
+    // shortcut: also drops a real caller when sampled in a prologue or
+    // epilogue, before fp is set or after it is restored; decode those
+    // instructions if real flamegraphs show missing callers.
+    if (n >= 2 && lr && saved_lr && lr != saved_lr
+        && (uintptr_t)ips[1] + 1 == lr
+        && keeps_frame_record((uintptr_t)ips[0])) {
+        memmove(&ips[1], &ips[2], (n - 2) * sizeof(*ips));
+        n--;
+    }
+#    endif
     if (suspended != KERN_SUCCESS) {
         SENTRY_DEBUGF("app-hang: thread_suspend failed: %d", suspended);
     } else if (kr != KERN_SUCCESS) {
