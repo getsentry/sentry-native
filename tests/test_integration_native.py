@@ -1937,6 +1937,8 @@ def test_native_reinstall(cmake, httpserver, crash_arg):
 
 @pytest.mark.parametrize("callback", ["crashing-on-crash", "hanging-on-crash"])
 def test_native_incomplete_crash(cmake, callback):
+    if is_tsan and sys.platform == "darwin" and callback == "crashing-on-crash":
+        pytest.skip("TSan blocks signals in handlers, so the nested crash hangs")
     tmp_path = cmake(
         ["sentry_test_integration"],
         {"SENTRY_BACKEND": "native", "SENTRY_TRANSPORT": "none"},
