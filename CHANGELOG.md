@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**:
+
+- Inproc/Unix: a crash no longer hangs the process forever when the handler thread is blocked, e.g. after a crash inside `dlclose`. As on Windows, the crashing thread now waits at most 10 seconds for the handler thread, including the time spent in `on_crash` and `before_send`. ([#2414](https://github.com/getsentry/sentry-native/issues/2414))
+
 ## 0.17.8
 
 **Features**:

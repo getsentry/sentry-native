@@ -382,6 +382,34 @@ def test_inproc_crash_stdout_before_send_and_on_crash(cmake):
     assert_inproc_crash(envelope)
 
 
+@pytest.mark.skipif(is_qemu, reason="unreliable under qemu-user")
+def test_inproc_crash_stdout_hanging_handler_thread(cmake):
+    """Test that a crash still ends the process if the handler thread is stuck.
+
+    The `on_crash` hook never returns here. In the wild, the handler thread can
+    block on a lock that the crashed thread holds (e.g. the dynamic linker lock
+    after a crash inside `dlclose`).
+    """
+    tmp_path = cmake(
+        ["sentry_test_integration"],
+        {"SENTRY_BACKEND": "inproc", "SENTRY_TRANSPORT": "none"},
+    )
+
+    child = run(
+        tmp_path,
+        "sentry_test_integration",
+        ["crash", "hanging-on-crash"],
+        expect_failure=True,
+        stdout=subprocess.PIPE,
+        # `adb shell` does not keep stderr apart before API 24
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+
+    assert child.returncode != 0
+    assert b"handler thread did not ACK within timeout" in child.stdout
+
+
 @pytest.mark.parametrize(
     "stack_size",
     [

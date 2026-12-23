@@ -94,7 +94,8 @@
  * The `on_crash` and `before_send` hook usually run on the handler thread
  * during `process_ucontext_deferred` but users cannot rely on any particular
  * thread to call their callbacks. However, they can be sure that the crashed
- * thread won't progress during the execution of their callback code.
+ * thread won't progress during the execution of their callback code, unless the
+ * handler thread takes longer than the 10 second ACK timeout.
  *
  * Note on unwinders:
  *
@@ -1040,6 +1041,38 @@ has_handler_thread_crashed(void)
     return false;
 }
 
+#ifdef SENTRY_PLATFORM_UNIX
+// The wait is bounded because the handler thread can block on a lock that the
+// crashed thread holds, such as the dynamic linker lock while in `dlclose`.
+static void
+wait_for_handler_ack(void)
+{
+    const uint64_t deadline = sentry__monotonic_time() + 10000;
+    struct pollfd pfd = { .fd = g_handler_ack_pipe[0], .events = POLLIN };
+    int remaining_ms = 10000;
+    int rv;
+    do {
+        rv = poll(&pfd, 1, remaining_ms);
+        if (rv == -1 && errno == EINTR) {
+            const uint64_t now = sentry__monotonic_time();
+            remaining_ms = now < deadline ? (int)(deadline - now) : 0;
+        }
+    } while (rv == -1 && errno == EINTR && remaining_ms > 0);
+
+    if (rv <= 0) {
+        SENTRY_SIGNAL_SAFE_LOG(
+            "WARN handler thread did not ACK within timeout");
+        return;
+    }
+
+    char c = 0;
+    ssize_t n;
+    do {
+        n = read(g_handler_ack_pipe[0], &c, 1);
+    } while (n == -1 && errno == EINTR);
+}
+#endif
+
 static bool
 dispatch_ucontext(const sentry_ucontext_t *uctx,
     const struct signal_slot *sig_slot, int handler_depth)
@@ -1192,11 +1225,7 @@ dispatch_ucontext(const sentry_ucontext_t *uctx,
     // wait until the handler has done its work
 #    ifdef SENTRY_PLATFORM_UNIX
     if (g_handler_ack_pipe[0] >= 0) {
-        char c = 0;
-        ssize_t rv;
-        do {
-            rv = read(g_handler_ack_pipe[0], &c, 1);
-        } while (rv == -1 && errno == EINTR);
+        wait_for_handler_ack();
     }
 #    elif defined(SENTRY_PLATFORM_WINDOWS)
     if (g_handler_ack_semaphore) {
