@@ -6,4 +6,5 @@ race:g_logger
 
 # Suppress race on breakpad's handler_port_ on macOS. Teardown clears it after telling the
 # handler thread to exit through a mach message, an ordering that TSan cannot see.
-race:google_breakpad::ExceptionHandler::Teardown
+# Match the destructor, because Teardown is inlined into it and not always symbolized.
+race:google_breakpad::ExceptionHandler::~ExceptionHandler
