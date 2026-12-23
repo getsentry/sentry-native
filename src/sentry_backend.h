@@ -31,6 +31,8 @@ struct sentry_backend_s {
         const sentry_options_t *options, const sentry_path_t *run_path);
     void (*prune_database_func)(sentry_backend_t *);
     int (*reinstall_func)(sentry_backend_t *);
+    // captures a crash of the calling thread, returns 0 once it is captured
+    int (*fatal_error_func)(const char *type, const char *message);
     void *data;
     // Whether this backend still runs after shutdown_func was called.
     bool can_capture_after_shutdown;

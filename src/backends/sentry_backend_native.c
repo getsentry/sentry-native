@@ -1541,6 +1541,7 @@ sentry__backend_new(void)
     backend->user_consent_changed_func = native_backend_user_consent_changed;
     backend->process_old_run_func = native_backend_process_old_run;
     backend->reinstall_func = native_backend_reinstall;
+    backend->fatal_error_func = sentry__crash_handler_fatal_error;
     backend->can_capture_after_shutdown = false;
 
     return backend;

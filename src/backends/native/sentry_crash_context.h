@@ -65,6 +65,10 @@ typedef DWORD pid_t;
 // String formatting buffer sizes
 #define SENTRY_CRASH_TIMESTAMP_SIZE 32 // Timestamp strings
 
+// Exception type and value of `sentry_handle_fatal_error`
+#define SENTRY_CRASH_FATAL_TYPE_SIZE 128
+#define SENTRY_CRASH_FATAL_MESSAGE_SIZE 1024
+
 #define SENTRY_WER_REPORT_ID_SIZE 40 // GUID, braces, and null terminator
 
 // Memory and stack size limits
@@ -314,6 +318,11 @@ typedef struct {
     // Atomic user consent (sentry_user_consent_t), updated whenever user
     // consent changes so the daemon can honor it at crash time.
     volatile long user_consent;
+
+    // Set when the crash comes from `sentry_handle_fatal_error`
+    bool is_fatal_error;
+    char fatal_type[SENTRY_CRASH_FATAL_TYPE_SIZE];
+    char fatal_message[SENTRY_CRASH_FATAL_MESSAGE_SIZE];
 
     // Platform-specific crash context
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)

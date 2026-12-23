@@ -2784,6 +2784,28 @@ SENTRY_API sentry_uuid_t sentry_capture_minidumpw_n(
 SENTRY_API void sentry_handle_exception(const sentry_ucontext_t *uctx);
 
 /**
+ * Reports a fatal error that the application or a language runtime detected
+ * itself, such as a panic or a failed bounds check, and that ends the process
+ * without a signal or an exception.
+ *
+ * This runs the same crash handling as a real crash of the calling thread,
+ * including the `on_crash` and `before_send` hooks, the minidump, and the
+ * crashed session. The event uses `type` and `message` as its exception type
+ * and value instead of a signal name. Both are truncated to fit fixed-size
+ * buffers, and either can be NULL. In `SENTRY_CRASH_REPORTING_MODE_MINIDUMP`,
+ * the event has no exception, so they are not reported.
+ *
+ * Returns 0 once the crash is captured, so that the caller can terminate the
+ * process with its own exit code. The caller must terminate the process right
+ * away: the SDK does not capture anything after this call.
+ *
+ * Returns a non-zero value and does nothing if the SDK is not initialized, or
+ * if the backend does not support it. Only the `native` backend does.
+ */
+SENTRY_EXPERIMENTAL_API int sentry_handle_fatal_error(
+    const char *type, const char *message);
+
+/**
  * Deliberately crashes the current process.
  *
  * This is intended for testing that crash reporting is correctly configured.

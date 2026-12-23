@@ -16,6 +16,12 @@ int sentry__crash_handler_init(
 int sentry__crash_handler_reinstall(void);
 
 /**
+ * Captures a crash of the calling thread with the given exception type and
+ * value. Returns 0 once it is captured.
+ */
+int sentry__crash_handler_fatal_error(const char *type, const char *message);
+
+/**
  * Shutdown crash handler (restore previous handlers)
  */
 void sentry__crash_handler_shutdown(void);

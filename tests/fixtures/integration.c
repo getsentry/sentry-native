@@ -1464,6 +1464,12 @@ main(int argc, char **argv)
 #endif
         abort();
     }
+    if (has_arg(argc, argv, "fatal-error")) {
+        const char *message = get_arg_value(argc, argv, "fatal-message");
+        int rv = sentry_handle_fatal_error(
+            "bounds_check", message ? message : "index 9 out of bounds");
+        exit(rv == 0 ? 101 : 1);
+    }
 #ifdef SENTRY_PLATFORM_UNIX
     if (has_arg(argc, argv, "raise")) {
         raise(SIGSEGV);

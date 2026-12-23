@@ -21,6 +21,7 @@ SENTRY_TEST(uninitialized)
     uuid = sentry_scope_get_last_event_id(NULL);
     TEST_CHECK(sentry_uuid_is_nil(&uuid));
     sentry_handle_exception(NULL);
+    TEST_CHECK(sentry_handle_fatal_error("type", "message") != 0);
     sentry_add_breadcrumb(sentry_value_new_breadcrumb("foo", "bar"));
     sentry_set_user(sentry_value_new_object());
     sentry_remove_user();

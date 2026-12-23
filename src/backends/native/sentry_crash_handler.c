@@ -32,6 +32,32 @@
 #    include <winnt.h>
 #endif
 
+// ID of the thread that reports a crash with `sentry_handle_fatal_error`, or 0
+static volatile long g_fatal_error_tid = 0;
+
+/**
+ * Waits until the daemon reaches `state`, or until the timeout. Signal-safe.
+ */
+static bool
+wait_for_daemon(const sentry_crash_context_t *ctx, sentry_crash_state_t state)
+{
+    int elapsed_ms = 0;
+    while (sentry__atomic_fetch((volatile long *)&ctx->state) < (long)state) {
+        if (elapsed_ms >= SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS) {
+            return false;
+        }
+#if defined(SENTRY_PLATFORM_WINDOWS)
+        Sleep(SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS);
+#else
+        struct timespec ts = { .tv_sec = 0,
+            .tv_nsec = SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS * 1000000LL };
+        nanosleep(&ts, NULL);
+#endif
+        elapsed_ms += SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS;
+    }
+    return true;
+}
+
 // signal_safe_memcpy and signal_safe_memzero are only used on Unix
 // (for signal handler context copying)
 #if defined(SENTRY_PLATFORM_UNIX)
@@ -294,6 +320,8 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
 {
     sentry__enter_crash_handler();
     ucontext_t *uctx = (ucontext_t *)context;
+    bool is_fatal_error = signum == SIGABRT
+        && sentry__atomic_fetch(&g_fatal_error_tid) == (long)get_tid();
 
 #    if defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID)
     if (g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START
@@ -344,6 +372,7 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
     // Fill crash context
     ctx->crashed_pid = getpid();
     ctx->crashed_tid = get_tid();
+    ctx->is_fatal_error = is_fatal_error;
 
 #    if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
     ctx->platform.signum = signum;
@@ -782,29 +811,9 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
 
         // Wait for daemon to finish processing (keep process alive for
         // minidump)
-        bool processing_started = false;
-        int elapsed_ms = 0;
-        while (elapsed_ms < SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS) {
-            long state = sentry__atomic_fetch(&ctx->state);
-            if (state == SENTRY_CRASH_STATE_PROCESSING && !processing_started) {
-                // Daemon started processing (no logging - signal-safe)
-                processing_started = true;
-            } else if (state >= SENTRY_CRASH_STATE_CAPTURED) {
-                // Daemon captured crash data (no logging - signal-safe)
-                goto daemon_handling;
-            }
-
-            // Sleep using poll interval (signal-safe)
-            struct timespec ts = { .tv_sec = 0,
-                .tv_nsec = SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS * 1000000LL };
-            nanosleep(&ts, NULL);
-            elapsed_ms += SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS;
-        }
-
-        // Timeout (no logging - signal-safe)
+        wait_for_daemon(ctx, SENTRY_CRASH_STATE_CAPTURED);
     }
 
-daemon_handling:
     // Re-raise signal to let system handle it
     SENTRY_DEBUG("Wait complete, allowing process to terminate");
 
@@ -851,6 +860,11 @@ daemon_handling:
     // Re-enable previous signal handlers before re-raising to prevent loops
     sentry__exit_crash_handler();
     reset_signal_handlers();
+
+    if (is_fatal_error) {
+        // The caller of `sentry_handle_fatal_error` terminates the process
+        return;
+    }
 
     if (g_handler_strategy != SENTRY_HANDLER_STRATEGY_CHAIN_AT_START) {
         invoke_previous_signal_handler(signum, info, context);
@@ -985,6 +999,31 @@ sentry__crash_handler_reinstall(void)
     return 0;
 }
 
+/**
+ * Crashes the calling thread on purpose. The signal handler returns for this
+ * signal, so this returns too.
+ */
+static void
+trigger_fatal_error(void)
+{
+    // The application may have replaced or blocked our handler.
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sigemptyset(&sa.sa_mask);
+    sa.sa_sigaction = crash_signal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    if (sigaction(SIGABRT, &sa, NULL) < 0) {
+        return;
+    }
+
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGABRT);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+
+    raise(SIGABRT);
+}
+
 void
 sentry__crash_handler_shutdown(void)
 {
@@ -1048,6 +1087,8 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
     // Fill crash context
     ctx->crashed_pid = GetCurrentProcessId();
     ctx->crashed_tid = GetCurrentThreadId();
+    ctx->is_fatal_error = sentry__atomic_fetch(&g_fatal_error_tid)
+        == (long)GetCurrentThreadId();
 
     // Store exception information
     ctx->platform.exception_code
@@ -1089,19 +1130,7 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
 
         // Wait for daemon to finish processing (keep process alive for
         // minidump)
-        int elapsed_ms = 0;
-        while (elapsed_ms < SENTRY_CRASH_HANDLER_WAIT_TIMEOUT_MS) {
-            long state = sentry__atomic_fetch(&ctx->state);
-            if (state >= SENTRY_CRASH_STATE_PROCESSED) {
-                // Daemon already processed crash data (no logging - exception
-                // filter context)
-                break;
-            }
-            Sleep(SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS);
-            elapsed_ms += SENTRY_CRASH_HANDLER_POLL_INTERVAL_MS;
-        }
-
-        // Timeout or completion (no logging - exception filter context)
+        wait_for_daemon(ctx, SENTRY_CRASH_STATE_PROCESSED);
     }
 
     // Continue to default handler (which will terminate the process)
@@ -1143,6 +1172,39 @@ sentry__crash_handler_reinstall(void)
     return 0;
 }
 
+static pid_t
+get_tid(void)
+{
+    return GetCurrentThreadId();
+}
+
+/**
+ * Runs the exception filter for the calling thread with a synthetic exception.
+ */
+static void
+trigger_fatal_error(void)
+{
+    CONTEXT context;
+    RtlCaptureContext(&context);
+
+    EXCEPTION_RECORD record;
+    memset(&record, 0, sizeof(record));
+    record.ExceptionCode = STATUS_FATAL_APP_EXIT;
+    record.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
+#    if defined(_M_AMD64)
+    record.ExceptionAddress = (PVOID)context.Rip;
+#    elif defined(_M_IX86)
+    record.ExceptionAddress = (PVOID)context.Eip;
+#    elif defined(_M_ARM64)
+    record.ExceptionAddress = (PVOID)context.Pc;
+#    endif
+
+    EXCEPTION_POINTERS exception_pointers;
+    exception_pointers.ContextRecord = &context;
+    exception_pointers.ExceptionRecord = &record;
+    crash_exception_filter(&exception_pointers);
+}
+
 void
 sentry__crash_handler_shutdown(void)
 {
@@ -1160,3 +1222,56 @@ sentry__crash_handler_shutdown(void)
 }
 
 #endif // SENTRY_PLATFORM_WINDOWS
+
+/**
+ * Copies `src` without cutting a UTF-8 sequence in half.
+ */
+static void
+copy_utf8(char *dest, size_t dest_size, const char *src)
+{
+    size_t len = 0;
+    while (src && src[len] && len < dest_size - 1) {
+        dest[len] = src[len];
+        len++;
+    }
+    if (src && src[len]) {
+        while (len > 0 && ((unsigned char)src[len] & 0xC0) == 0x80) {
+            len--;
+        }
+    }
+    dest[len] = '\0';
+}
+
+int
+sentry__crash_handler_fatal_error(const char *type, const char *message)
+{
+    sentry_crash_ipc_t *ipc = g_crash_ipc;
+    if (!ipc || !ipc->shmem) {
+        return 1;
+    }
+
+    sentry_crash_context_t *ctx = ipc->shmem;
+    pid_t tid = get_tid();
+
+    bool is_first
+        = sentry__atomic_compare_swap(&g_fatal_error_tid, 0, (long)tid);
+    if (!is_first
+        || sentry__atomic_fetch(&ctx->state) != SENTRY_CRASH_STATE_READY) {
+        if (ctx->crashed_tid == tid) {
+            // Called from a hook that runs for this thread's own crash
+            return 1;
+        }
+        // Another thread is crashing. Wait for its report, because our caller
+        // terminates the process when we return.
+        return wait_for_daemon(ctx, SENTRY_CRASH_STATE_CAPTURED) ? 0 : 1;
+    }
+
+    copy_utf8(ctx->fatal_type, sizeof(ctx->fatal_type), type);
+    copy_utf8(ctx->fatal_message, sizeof(ctx->fatal_message), message);
+
+    trigger_fatal_error();
+
+    return sentry__atomic_fetch(&ctx->state) >= SENTRY_CRASH_STATE_PROCESSED
+        ? 0
+        : 1;
+}

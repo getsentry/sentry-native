@@ -617,6 +617,43 @@ def test_native_multiple_crashes(cmake, httpserver):
     assert waiting.result
 
 
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("index 9 out of bounds for len 3", "index 9 out of bounds for len 3"),
+        # The message buffer holds 1023 bytes, and "é" takes two.
+        ("é" * 600, "é" * 511),
+    ],
+    ids=["short", "truncated"],
+)
+def test_native_fatal_error(cmake, httpserver, message, expected):
+    """The app's own error becomes the exception, and it keeps its exit code"""
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+
+    with httpserver.wait(timeout=10) as waiting:
+        child = run(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "stdout", "fatal-error", "fatal-message", message],
+            expect_failure=True,
+            env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+        )
+    assert waiting.result
+    assert child.returncode == 101
+
+    envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
+    assert_minidump(envelope)
+    event = envelope.get_event()
+    assert event["level"] == "fatal"
+    exc = event["exception"]["values"][0]
+    assert exc["type"] == "bounds_check"
+    assert exc["value"] == expected
+    assert exc["mechanism"] == {"type": "generic", "handled": False}
+    assert exc["stacktrace"]["frames"]
+
+
 def test_native_context_capture(cmake, httpserver):
     """Test that scope and context are captured"""
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})

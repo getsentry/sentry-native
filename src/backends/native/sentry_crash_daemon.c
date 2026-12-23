@@ -3277,37 +3277,52 @@ build_native_event(const sentry_crash_context_t *ctx,
 #endif
 
     sentry_value_t exc = sentry_value_new_object();
-    sentry_value_set_by_key(exc, "type", sentry_value_new_string(signal_name));
-
-    char value_buf[128];
-    snprintf(value_buf, sizeof(value_buf), "Fatal crash: %s", signal_name);
-    sentry_value_set_by_key(exc, "value", sentry_value_new_string(value_buf));
-
-    // Add mechanism
     sentry_value_t mechanism = sentry_value_new_object();
-    sentry_value_set_by_key(
-        mechanism, "type", sentry_value_new_string(mechanism_type));
-    sentry_value_set_by_key(
-        mechanism, "synthetic", sentry_value_new_bool(true));
     sentry_value_set_by_key(
         mechanism, "handled", sentry_value_new_bool(handled));
 
-    // Add signal metadata
-    sentry_value_t meta = sentry_value_new_object();
-    sentry_value_t signal_info = sentry_value_new_object();
+    if (ctx->is_fatal_error) {
+        // The caller described the error, the signal is only how we got here
+        sentry_value_set_by_key(exc, "type",
+            sentry_value_new_string(
+                ctx->fatal_type[0] ? ctx->fatal_type : "Fatal Error"));
+        if (ctx->fatal_message[0]) {
+            sentry_value_set_by_key(
+                exc, "value", sentry_value_new_string(ctx->fatal_message));
+        }
+        sentry_value_set_by_key(
+            mechanism, "type", sentry_value_new_string("generic"));
+    } else {
+        sentry_value_set_by_key(
+            exc, "type", sentry_value_new_string(signal_name));
+
+        char value_buf[128];
+        snprintf(value_buf, sizeof(value_buf), "Fatal crash: %s", signal_name);
+        sentry_value_set_by_key(
+            exc, "value", sentry_value_new_string(value_buf));
+
+        sentry_value_set_by_key(
+            mechanism, "type", sentry_value_new_string(mechanism_type));
+        sentry_value_set_by_key(
+            mechanism, "synthetic", sentry_value_new_bool(true));
+
+        // Add signal metadata
+        sentry_value_t meta = sentry_value_new_object();
+        sentry_value_t signal_info = sentry_value_new_object();
 #if defined(SENTRY_PLATFORM_WINDOWS)
-    // Windows exception codes are unsigned 32-bit values (e.g., 0xC0000005)
-    // Use uint64 to preserve the unsigned value for the symbolicator
-    sentry_value_set_by_key(signal_info, "number",
-        sentry_value_new_uint64((uint64_t)ctx->platform.exception_code));
+        // Windows exception codes are unsigned 32-bit values (e.g., 0xC0000005)
+        // Use uint64 to preserve the unsigned value for the symbolicator
+        sentry_value_set_by_key(signal_info, "number",
+            sentry_value_new_uint64((uint64_t)ctx->platform.exception_code));
 #else
-    sentry_value_set_by_key(
-        signal_info, "number", sentry_value_new_int32(signal_number));
+        sentry_value_set_by_key(
+            signal_info, "number", sentry_value_new_int32(signal_number));
 #endif
-    sentry_value_set_by_key(
-        signal_info, "name", sentry_value_new_string(signal_name));
-    sentry_value_set_by_key(meta, "signal", signal_info);
-    sentry_value_set_by_key(mechanism, "meta", meta);
+        sentry_value_set_by_key(
+            signal_info, "name", sentry_value_new_string(signal_name));
+        sentry_value_set_by_key(meta, "signal", signal_info);
+        sentry_value_set_by_key(mechanism, "meta", meta);
+    }
 
     sentry_value_set_by_key(exc, "mechanism", mechanism);
 
@@ -4261,9 +4276,9 @@ sentry__process_crash(const sentry_options_t *options, sentry_crash_ipc_t *ipc)
     // wer_enabled only confirms WER module registration. Wait only when
     // wer_integration indicates the report ID and other metadata are expected,
     // to avoid waiting for the full crash-handler timeout when the WER service
-    // is inactive.
-    if (ctx->platform.wer_enabled && ctx->platform.wer_integration
-        && !is_wer_done(ctx)) {
+    // is inactive. WER never sees a fatal error, which ends in a normal exit.
+    if (!ctx->is_fatal_error && ctx->platform.wer_enabled
+        && ctx->platform.wer_integration && !is_wer_done(ctx)) {
         SENTRY_DEBUG("Waiting for WER report ID, allowing app process to exit");
         sentry__atomic_store(&ctx->state, SENTRY_CRASH_STATE_PROCESSED);
 
