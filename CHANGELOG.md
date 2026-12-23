@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Features**:
+
+- Native: add `sentry_handle_fatal_error` to report fatal errors that end the process without a signal or an exception, such as a language runtime panic. ([#2423](https://github.com/getsentry/sentry-native/pull/2423))
+
 ## 0.17.8
 
 **Features**:
