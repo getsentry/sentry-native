@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**:
+
+- Native: name caller frames after the function that made the call, instead of the next function when the call never returns. ([#2424](https://github.com/getsentry/sentry-native/pull/2424))
+
 ## 0.17.8
 
 **Features**:
