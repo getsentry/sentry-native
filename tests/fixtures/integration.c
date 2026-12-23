@@ -617,16 +617,28 @@ limit_process_memory(void)
 }
 
 #ifdef _MSC_VER
+__declspec(noinline, noreturn)
+#else
+__attribute__((noinline, noreturn))
+#endif
+static void
+crash_noreturn(void)
+{
+    sentry_crash();
+    abort();
+}
+
+#ifdef _MSC_VER
 __declspec(noinline)
 #else
 __attribute__((noinline))
 #endif
 static void
-trigger_noreturn_abort(void)
+trigger_noreturn_crash(void)
 {
     // Nothing follows this call, so its return address is past the end of this
     // function.
-    abort();
+    crash_noreturn();
 }
 
 static void
@@ -1475,7 +1487,10 @@ main(int argc, char **argv)
         // Suppress the Windows abort dialog that would block CI
         _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
-        trigger_noreturn_abort();
+        abort();
+    }
+    if (has_arg(argc, argv, "noreturn-crash")) {
+        trigger_noreturn_crash();
     }
 #ifdef SENTRY_PLATFORM_UNIX
     if (has_arg(argc, argv, "raise")) {

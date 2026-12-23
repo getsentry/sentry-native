@@ -611,7 +611,7 @@ def test_native_noreturn_caller_symbol(cmake, httpserver):
         run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "stdout", "abort"],
+            ["log", "stdout", "noreturn-crash"],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
         )
     assert waiting.result
@@ -619,7 +619,7 @@ def test_native_noreturn_caller_symbol(cmake, httpserver):
     envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
     exc = envelope.get_event()["exception"]["values"][0]
     functions = [frame.get("function") for frame in exc["stacktrace"]["frames"]]
-    assert "trigger_noreturn_abort" in functions
+    assert "trigger_noreturn_crash" in functions
 
 
 def test_native_multiple_crashes(cmake, httpserver):
