@@ -1107,7 +1107,11 @@ build_stacktrace_for_thread(
                 sentry_value_new_string(i == 0 ? "context" : "cfi"));
             enrich_frame_with_module_info(
                 ctx, temp_frames[frame_count], frame_ip);
-            enrich_frame_with_symbol(ctx, temp_frames[frame_count], frame_ip);
+            // Callers hold return addresses. After a call that never returns,
+            // that address can already belong to the next function, so look up
+            // the call instruction instead.
+            enrich_frame_with_symbol(ctx, temp_frames[frame_count],
+                i == 0 ? frame_ip : frame_ip - 1);
             frame_count++;
         }
 
@@ -1257,8 +1261,9 @@ build_stacktrace_for_thread(
                 ctx, temp_frames[frame_count], return_addr);
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)         \
     || defined(SENTRY_PLATFORM_MACOS)
+            // Look up the call instruction, see above.
             enrich_frame_with_symbol(
-                ctx, temp_frames[frame_count], return_addr);
+                ctx, temp_frames[frame_count], return_addr - 1);
 #endif
             frame_count++;
             walk_count++;
@@ -2679,9 +2684,15 @@ walk_stack_with_dbghelp(HANDLE hProcess, DWORD crashed_tid,
             sym_info->SizeOfStruct = sizeof(SYMBOL_INFOW);
             sym_info->MaxNameLen = MAX_SYM_NAME;
 
+            // Callers hold return addresses. After a call that never returns,
+            // that address can already belong to the next function, so look up
+            // the call instruction instead.
+            DWORD64 sym_target = frame_count == 0
+                ? stack_frame.AddrPC.Offset
+                : stack_frame.AddrPC.Offset - 1;
+
             // reject SYMFLAG_EXPORT: export fallback can misidentify functions
-            if (SymFromAddrW(
-                    hProcess, stack_frame.AddrPC.Offset, NULL, sym_info)
+            if (SymFromAddrW(hProcess, sym_target, NULL, sym_info)
                 && !(sym_info->Flags & SYMFLAG_EXPORT)) {
                 frames[frame_count].symbol
                     = sentry__string_from_wstr(sym_info->Name);

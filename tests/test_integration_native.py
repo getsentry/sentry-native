@@ -597,6 +597,31 @@ def test_native_abort(cmake, httpserver):
     assert waiting.result
 
 
+@pytest.mark.xfail(
+    bool(os.environ.get("TEST_MINGW")),
+    reason="DbgHelp cannot read MinGW DWARF symbols",
+)
+def test_native_noreturn_caller_symbol(cmake, httpserver):
+    """The caller of a noreturn function keeps its own name, not its neighbor's"""
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+
+    with httpserver.wait(timeout=10) as waiting:
+        run_crash(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "stdout", "abort"],
+            env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+        )
+    assert waiting.result
+
+    envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
+    exc = envelope.get_event()["exception"]["values"][0]
+    functions = [frame.get("function") for frame in exc["stacktrace"]["frames"]]
+    assert "trigger_noreturn_abort" in functions
+
+
 def test_native_multiple_crashes(cmake, httpserver):
     """Test handling multiple crashes in sequence"""
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
