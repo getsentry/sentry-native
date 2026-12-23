@@ -618,15 +618,15 @@ def test_native_multiple_crashes(cmake, httpserver):
 
 
 @pytest.mark.parametrize(
-    "message,expected",
+    "args,expected",
     [
-        ("index 9 out of bounds for len 3", "index 9 out of bounds for len 3"),
-        # The message buffer holds 1023 bytes, and "é" takes two.
-        ("é" * 600, "é" * 511),
+        ([], "index 9 out of bounds"),
+        # 600 times "é", which takes two of the 1023 bytes in the buffer
+        (["long-message"], "é" * 511),
     ],
     ids=["short", "truncated"],
 )
-def test_native_fatal_error(cmake, httpserver, message, expected):
+def test_native_fatal_error(cmake, httpserver, args, expected):
     """The app's own error becomes the exception, and it keeps its exit code"""
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
 
@@ -636,7 +636,7 @@ def test_native_fatal_error(cmake, httpserver, message, expected):
         child = run(
             tmp_path,
             "sentry_test_integration",
-            ["log", "stdout", "fatal-error", "fatal-message", message],
+            ["log", "stdout", "fatal-error"] + args,
             expect_failure=True,
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
         )

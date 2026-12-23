@@ -1465,9 +1465,14 @@ main(int argc, char **argv)
         abort();
     }
     if (has_arg(argc, argv, "fatal-error")) {
-        const char *message = get_arg_value(argc, argv, "fatal-message");
-        int rv = sentry_handle_fatal_error(
-            "bounds_check", message ? message : "index 9 out of bounds");
+        // Built here because Windows does not pass arguments as UTF-8
+        char long_message[1201] = { 0 };
+        for (size_t i = 0; i + 2 < sizeof(long_message); i += 2) {
+            memcpy(long_message + i, "\xc3\xa9", 2);
+        }
+        int rv = sentry_handle_fatal_error("bounds_check",
+            has_arg(argc, argv, "long-message") ? long_message
+                                                : "index 9 out of bounds");
         exit(rv == 0 ? 101 : 1);
     }
 #ifdef SENTRY_PLATFORM_UNIX

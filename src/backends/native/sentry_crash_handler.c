@@ -32,7 +32,12 @@
 #    include <winnt.h>
 #endif
 
-// ID of the thread that reports a crash with `sentry_handle_fatal_error`, or 0
+// ID of the thread whose crash is being handled, or 0. Only one crash is
+// handled per process.
+static volatile long g_crashing_tid = 0;
+
+// ID of the thread that is about to enter the crash handler from
+// `sentry_handle_fatal_error`, or 0. That thread already owns `g_crashing_tid`.
 static volatile long g_fatal_error_tid = 0;
 
 /**
@@ -321,7 +326,7 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
     sentry__enter_crash_handler();
     ucontext_t *uctx = (ucontext_t *)context;
     bool is_fatal_error = signum == SIGABRT
-        && sentry__atomic_fetch(&g_fatal_error_tid) == (long)get_tid();
+        && sentry__atomic_compare_swap(&g_fatal_error_tid, (long)get_tid(), 0);
 
 #    if defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID)
     if (g_handler_strategy == SENTRY_HANDLER_STRATEGY_CHAIN_AT_START
@@ -358,8 +363,8 @@ crash_signal_handler(int signum, siginfo_t *info, void *context)
     }
 
     // Only handle crash once - check if already processing
-    static volatile long handling_crash = 0;
-    if (!sentry__atomic_compare_swap(&handling_crash, 0, 1)) {
+    if (!is_fatal_error
+        && !sentry__atomic_compare_swap(&g_crashing_tid, 0, (long)get_tid())) {
         // Already handling a crash, just exit immediately
         sentry__exit_crash_handler();
         _exit(1);
@@ -1065,8 +1070,11 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
 {
     sentry__enter_crash_handler();
     // Only handle crash once
-    static volatile long handling_crash = 0;
-    if (!sentry__atomic_compare_swap(&handling_crash, 0, 1)) {
+    long tid = (long)GetCurrentThreadId();
+    bool is_fatal_error
+        = sentry__atomic_compare_swap(&g_fatal_error_tid, tid, 0);
+    if (!is_fatal_error
+        && !sentry__atomic_compare_swap(&g_crashing_tid, 0, tid)) {
         // Already handling a crash (no logging - exception filter context)
         sentry__exit_crash_handler();
         return EXCEPTION_CONTINUE_SEARCH;
@@ -1087,8 +1095,7 @@ crash_exception_filter(EXCEPTION_POINTERS *exception_info)
     // Fill crash context
     ctx->crashed_pid = GetCurrentProcessId();
     ctx->crashed_tid = GetCurrentThreadId();
-    ctx->is_fatal_error = sentry__atomic_fetch(&g_fatal_error_tid)
-        == (long)GetCurrentThreadId();
+    ctx->is_fatal_error = is_fatal_error;
 
     // Store exception information
     ctx->platform.exception_code
@@ -1251,13 +1258,10 @@ sentry__crash_handler_fatal_error(const char *type, const char *message)
     }
 
     sentry_crash_context_t *ctx = ipc->shmem;
-    pid_t tid = get_tid();
+    long tid = (long)get_tid();
 
-    bool is_first
-        = sentry__atomic_compare_swap(&g_fatal_error_tid, 0, (long)tid);
-    if (!is_first
-        || sentry__atomic_fetch(&ctx->state) != SENTRY_CRASH_STATE_READY) {
-        if (ctx->crashed_tid == tid) {
+    if (!sentry__atomic_compare_swap(&g_crashing_tid, 0, tid)) {
+        if (sentry__atomic_fetch(&g_crashing_tid) == tid) {
             // Called from a hook that runs for this thread's own crash
             return 1;
         }
@@ -1269,7 +1273,13 @@ sentry__crash_handler_fatal_error(const char *type, const char *message)
     copy_utf8(ctx->fatal_type, sizeof(ctx->fatal_type), type);
     copy_utf8(ctx->fatal_message, sizeof(ctx->fatal_message), message);
 
+    sentry__atomic_store(&g_fatal_error_tid, tid);
     trigger_fatal_error();
+    if (sentry__atomic_compare_swap(&g_fatal_error_tid, tid, 0)) {
+        // The handler did not run, leave it available for a later crash
+        sentry__atomic_store(&g_crashing_tid, 0);
+        return 1;
+    }
 
     return sentry__atomic_fetch(&ctx->state) >= SENTRY_CRASH_STATE_PROCESSED
         ? 0
