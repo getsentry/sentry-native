@@ -2480,7 +2480,9 @@ def test_native_caller_frame_at_call_end(cmake, httpserver):
     assert not any(f.endswith("crash_at_call_end_next") for f in functions), functions
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="not supported on Windows")
+@pytest.mark.skipif(
+    sys.platform == "win32" or is_wine, reason="not supported on Windows"
+)
 def test_native_fatal_error(cmake, httpserver):
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
     httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
