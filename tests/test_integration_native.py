@@ -1995,3 +1995,5 @@ def test_native_fatal_error(cmake, httpserver, extra_args):
     exc = envelope.get_event()["exception"]["values"][0]
     assert exc["type"] == "bounds_check"
     assert exc["value"] == "index 8 out of bounds"
+    # Sentry titles a synthetic exception after its crash frame, not its type
+    assert exc["mechanism"]["synthetic"] is False
