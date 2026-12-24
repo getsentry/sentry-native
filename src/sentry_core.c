@@ -1040,15 +1040,12 @@ sentry_handle_exception(const sentry_ucontext_t *uctx)
 void
 sentry_handle_fatal_error(const char *type, const char *value, int exit_code)
 {
-    sentry_backend_t *backend = NULL;
     SENTRY_WITH_OPTIONS (options) {
         if (options->backend && options->backend->fatal_error_func) {
-            backend = options->backend;
+            sentry__app_hang_set_active(false);
+            options->backend->fatal_error_func(
+                options->backend, type, value, exit_code);
         }
-    }
-    if (backend) {
-        sentry__app_hang_set_active(false);
-        backend->fatal_error_func(backend, type, value, exit_code);
     }
 }
 

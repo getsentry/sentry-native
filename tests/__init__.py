@@ -322,7 +322,7 @@ def run_crash(tmp_path, exe, args, env, **kwargs):
         else:
             env = dict(env, ASAN_OPTIONS=asan_signal_opts)
 
-    run(tmp_path, exe, args, expect_failure=True, env=env, **kwargs)
+    return run(tmp_path, exe, args, expect_failure=True, env=env, **kwargs)
 
 
 def check_output(*args, **kwargs):
