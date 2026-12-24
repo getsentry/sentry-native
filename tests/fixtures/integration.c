@@ -910,6 +910,8 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "stdout")) {
         sentry_options_set_transport(
             options, sentry_transport_new(print_envelope));
+    } else if (has_arg(argc, argv, "no-transport")) {
+        sentry_options_set_transport(options, NULL);
     }
 
     if (has_arg(argc, argv, "capture-transaction")

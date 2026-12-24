@@ -54,9 +54,11 @@ def format_build_stats(verbose=False):
 
 
 class CMake:
-    def __init__(self, factory):
+    def __init__(self, factory, shard=None):
         self.runs = dict()
         self.factory = factory
+        self.shard = shard
+        self.test_shards = dict()
 
     def compile(self, targets, options=None, cflags=None, source_dir=None):
         # We build in tmp for all of our tests. Disable the warning MSVC generates to not clutter the build logs.
@@ -67,6 +69,15 @@ class CMake:
 
         if options is None:
             options = dict()
+
+        test_name = os.environ.get("PYTEST_CURRENT_TEST", "").rsplit(" ", 1)[0]
+        if self.shard:
+            owner = self.test_shards.setdefault(
+                test_name, options.get("SENTRY_BACKEND", "native")
+            )
+            if owner != self.shard:
+                pytest.skip(f"{owner} shard")
+
         key = ";".join(f"{k}={v}" for k, v in sorted(options.items()))
         if cflags:
             key += ";" + ";".join(cflags)
@@ -93,7 +104,7 @@ class CMake:
         )
         stats["seconds"] += time.monotonic() - start
         stats["targets"].update(targets)
-        stats["tests"].add(os.environ["PYTEST_CURRENT_TEST"].rsplit(" ", 1)[0])
+        stats["tests"].add(test_name)
 
         build_tmp_path = cwd
 

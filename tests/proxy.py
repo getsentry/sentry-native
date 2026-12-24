@@ -282,6 +282,12 @@ def proxy_test_finally(
     expected_proxy_logsize=None,
     timeout=10,
 ):
+    if isinstance(sys.exc_info()[1], pytest.skip.Exception):
+        if proxy_process:
+            proxy_process.terminate()
+            proxy_process.wait(timeout=timeout)
+        return
+
     if expected_proxy_logsize is None:
         expected_proxy_logsize = expected_httpserver_logsize
 

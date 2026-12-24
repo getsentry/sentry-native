@@ -1,0 +1,75 @@
+name: Test Analyzer
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        required: true
+        type: string
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: unit 1/4
+            paths: tests/test_unit.py
+            shard: { id: 0, count: 4 }
+          - name: unit 2/4
+            paths: tests/test_unit.py
+            shard: { id: 1, count: 4 }
+          - name: unit 3/4
+            paths: tests/test_unit.py
+            shard: { id: 2, count: 4 }
+          - name: unit 4/4
+            paths: tests/test_unit.py
+            shard: { id: 3, count: 4 }
+          - backend: native
+          - backend: crashpad
+          - backend: breakpad
+          - backend: inproc
+          - backend: none
+    name: ${{ matrix.name || matrix.backend }}
+    runs-on: ${{ fromJSON(inputs.config).os }}
+    container: ${{ fromJSON(inputs.config).container }}
+
+    env:
+      CC: ${{ fromJSON(inputs.config).CC }}
+      CXX: ${{ fromJSON(inputs.config).CXX }}
+      TEST_X86: ${{ fromJSON(inputs.config).TEST_X86 }}
+      TEST_MINGW: ${{ fromJSON(inputs.config).TEST_MINGW }}
+      TEST_WINE: ${{ fromJSON(inputs.config).TEST_WINE }}
+      TEST_ARM32: ${{ fromJSON(inputs.config).TEST_ARM32 }}
+      TEST_RISCV: ${{ fromJSON(inputs.config).TEST_RISCV }}
+      TEST_QEMU: ${{ fromJSON(inputs.config).TEST_QEMU }}
+      TEST_SYSTEM_PROXY: ${{ fromJSON(inputs.config).TEST_SYSTEM_PROXY }}
+      USE_SCCACHE: ${{ fromJSON(inputs.config).USE_SCCACHE }}
+      SCCACHE_GHA_ENABLED: ${{ fromJSON(inputs.config).USE_SCCACHE && 'true' || '' }}
+      ERROR_ON_WARNINGS: ${{ fromJSON(inputs.config).ERROR_ON_WARNINGS || 1 }}
+      RUN_ANALYZER: ${{ fromJSON(inputs.config).RUN_ANALYZER }}
+      ANDROID_API: ${{ fromJSON(inputs.config).ANDROID_API }}
+      ANDROID_NDK: ${{ fromJSON(inputs.config).ANDROID_NDK }}
+      ANDROID_ARCH: ${{ fromJSON(inputs.config).ANDROID_ARCH }}
+      CMAKE_DEFINES: ${{ fromJSON(inputs.config).CMAKE_DEFINES }}
+      SYSTEM_VERSION_COMPAT: ${{ fromJSON(inputs.config).SYSTEM_VERSION_COMPAT }}
+      VS_GENERATOR_TOOLSET: ${{ fromJSON(inputs.config).VS_GENERATOR_TOOLSET }}
+      SYSTEM_PYTHON: ${{ fromJSON(inputs.config).SYSTEM_PYTHON }}
+      UTF8_TEST_CWD: ${{ fromJSON(inputs.config).UTF8_TEST_CWD }}
+      CONTAINER: ${{ fromJSON(inputs.config).container }}
+      MATRIX_OS: ${{ fromJSON(inputs.config).os }}
+      MINGW_PKG_PREFIX: ${{ fromJSON(inputs.config).MINGW_PKG_PREFIX }}
+      MINGW_ASM_MASM_COMPILER: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_COMPILER }}
+      MINGW_ASM_MASM_FLAGS: ${{ fromJSON(inputs.config).MINGW_ASM_MASM_FLAGS }}
+      SENTRY_TEST_SHARD: ${{ matrix.backend }}
+      PYTEST_ARGS: ${{ matrix.paths || 'tests' }}
+      PYTEST_ADDOPTS: ${{ matrix.shard && format('--shard-id={0} --num-shards={1}', matrix.shard.id, matrix.shard.count) || '' }}
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      SENTRY_TEST_OOM_LIMIT: "4095" # ~4GB, to speed up OOM tests
+      SENTRY_TEST_BUILD_ERROR_LIMIT: "10" # give up when the same build error repeats
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/test

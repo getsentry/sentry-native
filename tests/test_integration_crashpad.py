@@ -237,12 +237,12 @@ def test_crashpad_initial_scope_fastfail(cmake, httpserver):
 
 
 def _setup_crashpad_proxy_test(cmake, httpserver, proxy):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "crashpad"})
+
     if proxy:
         proxy_process, port = start_proxy(proxy)
     else:
         proxy_process, port = None, None
-
-    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "crashpad"})
 
     env = dict(os.environ, SENTRY_DSN=make_dsn(httpserver, proxy_host=True))
     if port is not None:
