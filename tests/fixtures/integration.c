@@ -791,8 +791,14 @@ crash_at_call_end_target(void)
 #if !defined(_MSC_VER) && (defined(__aarch64__) || defined(__x86_64__))
 #    if defined(__APPLE__)
 #        define ASM_SYM(name) "_" #name
+#        define ASM_FUNC(name) ".globl " ASM_SYM(name) "\n" ASM_SYM(name) ":\n"
+#        define ASM_END(name) ""
 #    else
+// ELF symbolizers only match symbols with a function type and a size.
 #        define ASM_SYM(name) #name
+#        define ASM_FUNC(name)                                                 \
+            ".globl " #name "\n.type " #name ", @function\n" #name ":\n"
+#        define ASM_END(name) ".size " #name ", .-" #name "\n"
 #    endif
 #    if defined(__aarch64__)
 #        define ASM_CALL "stp x29, x30, [sp, #-16]!\nmov x29, sp\nbl "
@@ -803,10 +809,12 @@ crash_at_call_end_target(void)
 #    endif
 // clang-format off
 __asm__(".text\n.p2align 4\n"
-        ".globl " ASM_SYM(crash_at_call_end) "\n" ASM_SYM(crash_at_call_end) ":\n"
+        ASM_FUNC(crash_at_call_end)
         ASM_CALL ASM_SYM(crash_at_call_end_target) "\n"
-        ".globl " ASM_SYM(crash_at_call_end_next) "\n" ASM_SYM(crash_at_call_end_next) ":\n"
-        ASM_RET7);
+        ASM_END(crash_at_call_end)
+        ASM_FUNC(crash_at_call_end_next)
+        ASM_RET7
+        ASM_END(crash_at_call_end_next));
 // clang-format on
 void crash_at_call_end(void);
 int crash_at_call_end_next(void);
