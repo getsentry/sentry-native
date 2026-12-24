@@ -4,7 +4,7 @@
 
 **Features**:
 
-- Native: add `sentry_handle_fatal_error()` to report a runtime's trap or panic as a crash with its own type and message, keeping the runtime's exit code.
+- Native: add `sentry_handle_fatal_error()` to report a runtime's trap or panic as a crash with its own type and message, keeping the runtime's exit code. ([#2426](https://github.com/getsentry/sentry-native/pull/2426))
 
 **Fixes**:
 
