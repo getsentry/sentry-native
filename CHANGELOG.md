@@ -4,7 +4,7 @@
 
 **Fixes**:
 
-- Native: name a frame after its call instruction, not its return address, which pointed into the next function when the call was the last instruction of the caller.
+- Native: name a frame after its call instruction, not its return address, which pointed into the next function when the call was the last instruction of the caller. ([#2425](https://github.com/getsentry/sentry-native/pull/2425))
 
 ## 0.17.8
 
