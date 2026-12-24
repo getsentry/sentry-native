@@ -720,6 +720,14 @@ static void enrich_frame_with_symbol(
     const sentry_crash_context_t *ctx, sentry_value_t frame, uint64_t addr);
 #endif
 
+// A return address belongs to the next function when the call was the last
+// instruction of the caller, so resolve the call instruction instead.
+static inline uint64_t
+caller_lookup_addr(uint64_t return_addr)
+{
+    return return_addr > 0 ? return_addr - 1 : 0;
+}
+
 /**
  * Build stacktrace frames for a specific thread using frame pointer-based
  * unwinding. Reads the captured stack memory and walks the frame chain.
@@ -1107,7 +1115,8 @@ build_stacktrace_for_thread(
                 sentry_value_new_string(i == 0 ? "context" : "cfi"));
             enrich_frame_with_module_info(
                 ctx, temp_frames[frame_count], frame_ip);
-            enrich_frame_with_symbol(ctx, temp_frames[frame_count], frame_ip);
+            enrich_frame_with_symbol(ctx, temp_frames[frame_count],
+                i == 0 ? frame_ip : caller_lookup_addr(frame_ip));
             frame_count++;
         }
 
@@ -1258,7 +1267,7 @@ build_stacktrace_for_thread(
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)         \
     || defined(SENTRY_PLATFORM_MACOS)
             enrich_frame_with_symbol(
-                ctx, temp_frames[frame_count], return_addr);
+                ctx, temp_frames[frame_count], caller_lookup_addr(return_addr));
 #endif
             frame_count++;
             walk_count++;

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**:
+
+- Native: name a frame after its call instruction, not its return address, which pointed into the next function when the call was the last instruction of the caller.
+
 ## 0.17.8
 
 **Features**:
