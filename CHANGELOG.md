@@ -16,7 +16,7 @@
 - Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
 - Report device and app memory in captured events and in crashes. ([#2378](https://github.com/getsentry/sentry-native/pull/2378))
 - Add an experimental flamegraph mode for app-hang events: `sentry_options_set_app_hang_mode(opts, SENTRY_APP_HANG_MODE_FLAMEGRAPH)` samples the hung thread and attaches a flamegraph. Linux, macOS and Windows (MSVC/ClangCL). ([#2383](https://github.com/getsentry/sentry-native/pull/2383), [#2384](https://github.com/getsentry/sentry-native/pull/2384), [#2400](https://github.com/getsentry/sentry-native/pull/2400), [#2405](https://github.com/getsentry/sentry-native/pull/2405), [#2406](https://github.com/getsentry/sentry-native/pull/2406), [#2411](https://github.com/getsentry/sentry-native/pull/2411))
-- Native: add `sentry_handle_fatal_error()` to report a runtime's trap or panic as a crash with its own type and message, keeping the runtime's exit code.
+- Native: add `sentry_handle_fatal_error()` to report a runtime's trap or panic as a crash with its own type and message, keeping the runtime's exit code. ([#2426](https://github.com/getsentry/sentry-native/pull/2426))
 
 **Fixes**:
 
