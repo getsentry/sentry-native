@@ -838,6 +838,14 @@ has_captured_stack(const sentry_crash_context_t *ctx)
 #endif
 }
 
+// A return address belongs to the next function when the call was the last
+// instruction of the caller, so resolve the call instruction instead.
+static inline uint64_t
+caller_lookup_addr(uint64_t return_addr)
+{
+    return return_addr > 0 ? return_addr - 1 : 0;
+}
+
 /**
  * Build stacktrace frames for a specific thread using frame pointer-based
  * unwinding. Reads the captured stack memory and walks the frame chain.
@@ -1376,7 +1384,7 @@ build_stacktrace_for_thread(
 #if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)         \
     || defined(SENTRY_PLATFORM_MACOS)
             enrich_frame_with_symbol(
-                ctx, temp_frames[frame_count], return_addr);
+                ctx, temp_frames[frame_count], caller_lookup_addr(return_addr));
 #endif
             frame_count++;
             walk_count++;
@@ -3404,7 +3412,15 @@ enrich_stacktrace(const sentry_crash_context_t *ctx, sentry_value_t stacktrace)
     if (sentry_value_get_type(frames) != SENTRY_VALUE_TYPE_LIST) {
         return;
     }
-    for (size_t i = 0; i < sentry_value_get_length(frames); i++) {
+    // Frames run outermost first, so only the last is the crashing frame;
+    // the others hold return addresses unless the unwinder already adjusted
+    // them.
+    const char *adjustment = sentry_value_as_string(
+        sentry_value_get_by_key(stacktrace, "instruction_addr_adjustment"));
+    const bool adjust_none = strcmp(adjustment, "none") == 0;
+    const bool adjust_all = strcmp(adjustment, "all") == 0;
+    const size_t frame_count = sentry_value_get_length(frames);
+    for (size_t i = 0; i < frame_count; i++) {
         sentry_value_t frame = sentry_value_get_by_index(frames, i);
         sentry_value_t value
             = sentry_value_get_by_key(frame, "instruction_addr");
@@ -3426,7 +3442,10 @@ enrich_stacktrace(const sentry_crash_context_t *ctx, sentry_value_t stacktrace)
         if (sentry_value_is_null(sentry_value_get_by_key(frame, "function"))
             && sentry_value_is_null(
                 sentry_value_get_by_key(frame, "symbol_addr"))) {
-            enrich_frame_with_symbol(ctx, frame, addr);
+            const bool is_return_addr
+                = !adjust_none && (adjust_all || i + 1 < frame_count);
+            enrich_frame_with_symbol(
+                ctx, frame, is_return_addr ? caller_lookup_addr(addr) : addr);
         }
     }
 }

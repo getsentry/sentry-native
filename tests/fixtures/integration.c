@@ -827,6 +827,40 @@ run_threads(thread_func_t func)
 void crash_malloc_locked(void (*crash)(void));
 #endif
 
+void crash_at_call_end_target(void);
+void
+crash_at_call_end_target(void)
+{
+    sentry_crash();
+}
+
+// crash_at_call_end ends on its call, so its return address is the first
+// instruction of crash_at_call_end_next. Assembly, because C compilers pad a
+// call to a noreturn function on arm64.
+#if !defined(_MSC_VER) && (defined(__aarch64__) || defined(__x86_64__))
+#    if defined(__APPLE__)
+#        define ASM_SYM(name) "_" #name
+#    else
+#        define ASM_SYM(name) #name
+#    endif
+#    if defined(__aarch64__)
+#        define ASM_CALL "stp x29, x30, [sp, #-16]!\nmov x29, sp\nbl "
+#        define ASM_RET7 "mov x0, #7\nret\n"
+#    else
+#        define ASM_CALL "push %rbp\nmov %rsp, %rbp\ncall "
+#        define ASM_RET7 "mov $7, %eax\nret\n"
+#    endif
+// clang-format off
+__asm__(".text\n.p2align 4\n"
+        ".globl " ASM_SYM(crash_at_call_end) "\n" ASM_SYM(crash_at_call_end) ":\n"
+        ASM_CALL ASM_SYM(crash_at_call_end_target) "\n"
+        ".globl " ASM_SYM(crash_at_call_end_next) "\n" ASM_SYM(crash_at_call_end_next) ":\n"
+        ASM_RET7);
+// clang-format on
+void crash_at_call_end(void);
+int crash_at_call_end_next(void);
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -1551,6 +1585,12 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "crash-null")) {
         trigger_null_call();
     }
+#ifdef ASM_SYM
+    if (has_arg(argc, argv, "crash-at-call-end")
+        && crash_at_call_end_next() == 7) {
+        crash_at_call_end();
+    }
+#endif
 #ifdef SENTRY_PLATFORM_LINUX
     if (has_arg(argc, argv, "crash-high-address")) {
 #    ifdef MAP_FIXED_NOREPLACE
