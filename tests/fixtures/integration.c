@@ -1455,6 +1455,9 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "crash")) {
         sentry_crash();
     }
+    if (has_arg(argc, argv, "fatal-error")) {
+        sentry_handle_fatal_error("bounds_check", "index 8 out of bounds", 101);
+    }
 #ifdef ASM_SYM
     if (has_arg(argc, argv, "crash-at-call-end")
         && crash_at_call_end_next() == 7) {

@@ -852,6 +852,10 @@ daemon_handling:
     sentry__exit_crash_handler();
     reset_signal_handlers();
 
+    if (sentry__atomic_fetch(&ctx->fatal_pending)) {
+        _exit(ctx->fatal_exit_code);
+    }
+
     if (g_handler_strategy != SENTRY_HANDLER_STRATEGY_CHAIN_AT_START) {
         invoke_previous_signal_handler(signum, info, context);
     }

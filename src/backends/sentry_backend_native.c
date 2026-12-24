@@ -1510,6 +1510,25 @@ native_backend_except(sentry_backend_t *backend, const sentry_ucontext_t *uctx)
     }
 }
 
+#if defined(SENTRY_PLATFORM_UNIX)
+static void
+native_backend_fatal_error(sentry_backend_t *backend, const char *type,
+    const char *value, int exit_code)
+{
+    native_backend_state_t *state = (native_backend_state_t *)backend->data;
+    if (!state || !state->ipc || !state->ipc->shmem) {
+        return;
+    }
+    sentry_crash_context_t *ctx = state->ipc->shmem;
+    snprintf(ctx->fatal_type, sizeof(ctx->fatal_type), "%s", type ? type : "");
+    snprintf(
+        ctx->fatal_value, sizeof(ctx->fatal_value), "%s", value ? value : "");
+    ctx->fatal_exit_code = exit_code;
+    sentry__atomic_store(&ctx->fatal_pending, 1);
+    raise(SIGABRT);
+}
+#endif
+
 static int
 native_backend_reinstall(sentry_backend_t *backend)
 {
@@ -1537,6 +1556,9 @@ sentry__backend_new(void)
     backend->shutdown_func = native_backend_shutdown;
     backend->free_func = native_backend_free;
     backend->except_func = native_backend_except;
+#if defined(SENTRY_PLATFORM_UNIX)
+    backend->fatal_error_func = native_backend_fatal_error;
+#endif
     backend->flush_scope_func = native_backend_flush_scope;
     backend->user_consent_changed_func = native_backend_user_consent_changed;
     backend->process_old_run_func = native_backend_process_old_run;

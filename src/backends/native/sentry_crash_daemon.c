@@ -3286,11 +3286,15 @@ build_native_event(const sentry_crash_context_t *ctx,
 #endif
 
     sentry_value_t exc = sentry_value_new_object();
-    sentry_value_set_by_key(exc, "type", sentry_value_new_string(signal_name));
-
     char value_buf[128];
     snprintf(value_buf, sizeof(value_buf), "Fatal crash: %s", signal_name);
-    sentry_value_set_by_key(exc, "value", sentry_value_new_string(value_buf));
+    const bool is_fatal_error
+        = sentry__atomic_fetch((volatile long *)&ctx->fatal_pending);
+    sentry_value_set_by_key(exc, "type",
+        sentry_value_new_string(
+            is_fatal_error ? ctx->fatal_type : signal_name));
+    sentry_value_set_by_key(exc, "value",
+        sentry_value_new_string(is_fatal_error ? ctx->fatal_value : value_buf));
 
     // Add mechanism
     sentry_value_t mechanism = sentry_value_new_object();

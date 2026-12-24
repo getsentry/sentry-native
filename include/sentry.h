@@ -2784,6 +2784,17 @@ SENTRY_API sentry_uuid_t sentry_capture_minidumpw_n(
 SENTRY_API void sentry_handle_exception(const sentry_ucontext_t *uctx);
 
 /**
+ * Reports a fatal error that a language runtime raises without a signal, like a
+ * trap or a panic, as a crash with the given exception type and value, then
+ * exits with `exit_code` instead of invoking other signal handlers.
+ *
+ * Only the `native` backend on Linux and macOS supports this. Elsewhere it does
+ * nothing and returns. Must not be called from a signal handler.
+ */
+SENTRY_EXPERIMENTAL_API void sentry_handle_fatal_error(
+    const char *type, const char *value, int exit_code);
+
+/**
  * Deliberately crashes the current process.
  *
  * This is intended for testing that crash reporting is correctly configured.

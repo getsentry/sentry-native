@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Features**:
+
+- Native: add `sentry_handle_fatal_error()` to report a runtime's trap or panic as a crash with its own type and message, keeping the runtime's exit code.
+
 **Fixes**:
 
 - Native: name a frame after its call instruction, not its return address, which pointed into the next function when the call was the last instruction of the caller. ([#2425](https://github.com/getsentry/sentry-native/pull/2425))

@@ -33,7 +33,7 @@ typedef DWORD pid_t;
 #endif
 
 #define SENTRY_CRASH_MAGIC 0x53454E54 // "SENT"
-#define SENTRY_CRASH_VERSION 1
+#define SENTRY_CRASH_VERSION 2
 
 // Limits for crash context (used in shared memory and minidump writers)
 #define SENTRY_CRASH_MAX_THREADS 256
@@ -310,6 +310,12 @@ typedef struct {
     bool system_crash_reporter_enabled;
     uint32_t max_breadcrumbs;
     bool symbolize_stacktraces;
+
+    // Set by sentry_handle_fatal_error before it raises SIGABRT.
+    volatile long fatal_pending;
+    int fatal_exit_code;
+    char fatal_type[128];
+    char fatal_value[1024];
 
     // Atomic user consent (sentry_user_consent_t), updated whenever user
     // consent changes so the daemon can honor it at crash time.

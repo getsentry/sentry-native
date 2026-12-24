@@ -1037,6 +1037,21 @@ sentry_handle_exception(const sentry_ucontext_t *uctx)
     }
 }
 
+void
+sentry_handle_fatal_error(const char *type, const char *value, int exit_code)
+{
+    sentry_backend_t *backend = NULL;
+    SENTRY_WITH_OPTIONS (options) {
+        if (options->backend && options->backend->fatal_error_func) {
+            backend = options->backend;
+        }
+    }
+    if (backend) {
+        sentry__app_hang_set_active(false);
+        backend->fatal_error_func(backend, type, value, exit_code);
+    }
+}
+
 // Detect Address Sanitizer (works for both GCC and Clang)
 #if defined(__SANITIZE_ADDRESS__)
 #    define SENTRY_ASAN_ACTIVE 1

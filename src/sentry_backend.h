@@ -17,6 +17,8 @@ struct sentry_backend_s {
     void (*shutdown_func)(sentry_backend_t *);
     void (*free_func)(sentry_backend_t *);
     void (*except_func)(sentry_backend_t *, const struct sentry_ucontext_s *);
+    void (*fatal_error_func)(
+        sentry_backend_t *, const char *type, const char *value, int exit_code);
     void (*flush_scope_func)(
         sentry_backend_t *, const sentry_options_t *options);
     // called with the session lock held whenever the current session starts
