@@ -48,6 +48,7 @@ from .assertions import (
 )
 from .conditions import has_files, has_system_proxy, is_kcov
 from .conditions import has_native, has_oom, is_asan, is_tsan, is_qemu, is_wine, is_x86
+from .conditions import is_valgrind
 from .proxy import proxy_test_finally, start_proxy, system_proxy
 
 pytestmark = pytest.mark.skipif(
@@ -1985,7 +1986,9 @@ def test_native_fatal_error(cmake, httpserver, extra_args):
             wait_for_daemon=True,
         )
     assert waiting.result
-    assert child.returncode == 101
+    # valgrind's leak report at _exit replaces the exit code with its own
+    if not is_valgrind:
+        assert child.returncode == 101
 
     envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
     assert_minidump(envelope)
