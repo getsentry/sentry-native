@@ -1942,8 +1942,9 @@ def test_native_proxy_system(cmake, httpserver, proxy_empty):
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32"
+    sys.platform not in ("darwin", "linux")
     or is_wine
+    or is_x86
     or platform.machine().lower() not in ("arm64", "aarch64", "x86_64", "amd64"),
     reason="needs the assembly fixture",
 )

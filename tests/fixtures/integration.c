@@ -788,7 +788,8 @@ crash_at_call_end_target(void)
 // crash_at_call_end ends on its call, so its return address is the first
 // instruction of crash_at_call_end_next. Assembly, because C compilers pad a
 // call to a noreturn function on arm64.
-#if !defined(_MSC_VER) && (defined(__aarch64__) || defined(__x86_64__))
+#if (defined(__APPLE__) || defined(__linux__))                                 \
+    && (defined(__aarch64__) || defined(__x86_64__))
 #    if defined(__APPLE__)
 #        define ASM_SYM(name) "_" #name
 #        define ASM_FUNC(name) ".globl " ASM_SYM(name) "\n" ASM_SYM(name) ":\n"
