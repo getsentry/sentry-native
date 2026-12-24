@@ -531,8 +531,10 @@ sentry__crash_context_build_exception(const sentry_crash_context_t *ctx,
     sentry_value_t mechanism = sentry_value_new_object();
     sentry_value_set_by_key(
         mechanism, "type", sentry_value_new_string(mechanism_type));
+    // A runtime's fatal error names what went wrong; Sentry titles synthetic
+    // exceptions after the crashing frame instead (here, the raise).
     sentry_value_set_by_key(
-        mechanism, "synthetic", sentry_value_new_bool(true));
+        mechanism, "synthetic", sentry_value_new_bool(!is_fatal_error));
     sentry_value_set_by_key(
         mechanism, "handled", sentry_value_new_bool(handled));
     // Add signal metadata
