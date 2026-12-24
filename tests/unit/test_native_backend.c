@@ -734,6 +734,7 @@ SENTRY_TEST(crash_context_init)
     TEST_CHECK_INT_EQUAL(ctx->state, SENTRY_CRASH_STATE_READY);
     TEST_CHECK_INT_EQUAL(ctx->sequence, 0);
     TEST_CHECK_INT_EQUAL(ctx->module_count, 0);
+    TEST_CHECK_INT_EQUAL(ctx->fatal_pending, 0);
 
     TEST_CHECK(
         ((unsigned char *)ctx)[offsetof(sentry_crash_context_t, modules) - 1]

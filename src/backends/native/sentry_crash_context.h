@@ -37,7 +37,7 @@ typedef DWORD pid_t;
 #endif
 
 #define SENTRY_CRASH_MAGIC 0x53454E54 // "SENT"
-#define SENTRY_CRASH_VERSION 1
+#define SENTRY_CRASH_VERSION 2
 
 // Limits for crash context (used in shared memory and minidump writers)
 #define SENTRY_CRASH_MAX_THREADS 256
@@ -366,6 +366,12 @@ typedef struct {
     uint32_t max_breadcrumbs;
     bool symbolize_stacktraces;
 
+    // Set by sentry_handle_fatal_error before it raises SIGABRT.
+    volatile long fatal_pending;
+    int fatal_exit_code;
+    char fatal_type[128];
+    char fatal_value[1024];
+
     // Atomic user consent (sentry_user_consent_t), updated whenever user
     // consent changes so the daemon can honor it at crash time.
     volatile long user_consent;
@@ -514,7 +520,12 @@ sentry__crash_context_build_exception(const sentry_crash_context_t *ctx,
     size_t len = MIN(strlen(signal_name), sizeof(value_buf) - prefix_len - 1);
     memcpy(value_buf + prefix_len, signal_name, len);
     value_buf[prefix_len + len] = '\0';
-    sentry_value_t exc = sentry_value_new_exception(signal_name, value_buf);
+    // sentry_handle_fatal_error names the runtime's error instead
+    const bool is_fatal_error
+        = sentry__atomic_fetch((volatile long *)&ctx->fatal_pending);
+    sentry_value_t exc = sentry_value_new_exception(
+        is_fatal_error ? ctx->fatal_type : signal_name,
+        is_fatal_error ? ctx->fatal_value : value_buf);
 
     // Add mechanism
     sentry_value_t mechanism = sentry_value_new_object();

@@ -2478,3 +2478,26 @@ def test_native_caller_frame_at_call_end(cmake, httpserver):
     functions = [f.get("function") or "" for f in frames]
     assert any(f.endswith("crash_at_call_end") for f in functions), functions
     assert not any(f.endswith("crash_at_call_end_next") for f in functions), functions
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="not supported on Windows")
+def test_native_fatal_error(cmake, httpserver):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+    with httpserver.wait(timeout=10) as waiting:
+        child = run(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "fatal-error"],
+            expect_failure=True,
+            env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+            wait_for_daemon=True,
+        )
+    assert waiting.result
+    assert child.returncode == 101
+
+    envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
+    assert_minidump(envelope)
+    exc = envelope.get_event()["exception"]["values"][0]
+    assert exc["type"] == "bounds_check"
+    assert exc["value"] == "index 8 out of bounds"
