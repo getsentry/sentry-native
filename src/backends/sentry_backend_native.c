@@ -1963,7 +1963,8 @@ native_backend_except(sentry_backend_t *backend, const sentry_ucontext_t *uctx)
     }
 }
 
-#if defined(SENTRY_PLATFORM_UNIX)
+#if (defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID))      \
+    || defined(SENTRY_PLATFORM_MACOS)
 static void
 native_backend_fatal_error(sentry_backend_t *backend, const char *type,
     const char *value, int exit_code)
@@ -1978,6 +1979,11 @@ native_backend_fatal_error(sentry_backend_t *backend, const char *type,
         ctx->fatal_value, sizeof(ctx->fatal_value), "%s", value ? value : "");
     ctx->fatal_exit_code = exit_code;
     sentry__atomic_store(&ctx->fatal_pending, 1);
+    // raise() only queues a blocked signal and returns.
+    sigset_t abrt;
+    sigemptyset(&abrt);
+    sigaddset(&abrt, SIGABRT);
+    pthread_sigmask(SIG_UNBLOCK, &abrt, NULL);
     raise(SIGABRT);
 }
 #endif
@@ -2014,7 +2020,8 @@ sentry__backend_new(void)
     backend->shutdown_func = native_backend_shutdown;
     backend->free_func = native_backend_free;
     backend->except_func = native_backend_except;
-#if defined(SENTRY_PLATFORM_UNIX)
+#if (defined(SENTRY_PLATFORM_LINUX) && !defined(SENTRY_PLATFORM_ANDROID))      \
+    || defined(SENTRY_PLATFORM_MACOS)
     backend->fatal_error_func = native_backend_fatal_error;
 #endif
     backend->user_consent_changed_func = native_backend_user_consent_changed;

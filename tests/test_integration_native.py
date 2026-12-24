@@ -2481,17 +2481,18 @@ def test_native_caller_frame_at_call_end(cmake, httpserver):
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32" or is_wine, reason="not supported on Windows"
+    sys.platform not in ("darwin", "linux") or is_wine,
+    reason="only supported on Linux and macOS",
 )
-def test_native_fatal_error(cmake, httpserver):
+@pytest.mark.parametrize("extra_args", [[], ["block-sigabrt"]])
+def test_native_fatal_error(cmake, httpserver, extra_args):
     tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
     httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
     with httpserver.wait(timeout=10) as waiting:
-        child = run(
+        child = run_crash(
             tmp_path,
             "sentry_test_integration",
-            ["log", "fatal-error"],
-            expect_failure=True,
+            ["log", "fatal-error", *extra_args],
             env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
             wait_for_daemon=True,
         )
