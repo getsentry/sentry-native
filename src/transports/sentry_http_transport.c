@@ -51,7 +51,14 @@ typedef struct {
     sentry_cache_keep_t cache_keep;
     sentry_run_t *run;
     bool send_client_reports;
+    // Envelopes submitted and not yet taken by the worker thread.
+    volatile long queued;
 } http_transport_state_t;
+
+// At most this many envelopes wait to be sent; one past it is discarded as a
+// queue overflow, so a program producing them faster than they can be sent
+// does not grow without bound.
+#define HTTP_TRANSPORT_MAX_QUEUED 100
 
 #ifdef SENTRY_TRANSPORT_COMPRESSION
 static bool
@@ -1104,6 +1111,7 @@ http_send_task(void *_envelope, void *_state)
 {
     sentry_envelope_t *envelope = _envelope;
     http_transport_state_t *state = _state;
+    sentry__atomic_fetch_and_add(&state->queued, -1);
 
     sentry_uuid_t event_id = sentry__envelope_get_event_id(envelope);
     if (!materialize_attachment_refs(envelope)) {
@@ -1277,8 +1285,21 @@ static void
 http_transport_send_envelope(sentry_envelope_t *envelope, void *transport_state)
 {
     sentry_bgworker_t *bgworker = transport_state;
-    sentry__bgworker_submit(bgworker, http_send_task,
-        (void (*)(void *))sentry_envelope_free, envelope);
+    http_transport_state_t *state = sentry__bgworker_get_state(bgworker);
+    if (sentry__atomic_fetch_and_add(&state->queued, 1)
+        >= HTTP_TRANSPORT_MAX_QUEUED) {
+        sentry__atomic_fetch_and_add(&state->queued, -1);
+        SENTRY_WARN("discarding envelope: the transport queue is full");
+        sentry__envelope_discard(
+            envelope, SENTRY_DISCARD_REASON_QUEUE_OVERFLOW, state->ratelimiter);
+        sentry_envelope_free(envelope);
+        return;
+    }
+    if (sentry__bgworker_submit(bgworker, http_send_task,
+            (void (*)(void *))sentry_envelope_free, envelope)
+        != 0) {
+        sentry__atomic_fetch_and_add(&state->queued, -1);
+    }
 }
 
 static bool
@@ -1296,6 +1317,10 @@ http_dump_queue(sentry_run_t *run, void *transport_state)
     http_transport_state_t *state = sentry__bgworker_get_state(bgworker);
     size_t dumped = sentry__bgworker_foreach_matching(
         bgworker, http_send_task, http_dump_task_cb, run);
+    // The envelope being sent, if any, is dumped too and was already
+    // uncounted when the worker took it; the count may then be one low, which
+    // only matters to a transport that is shutting down or crashed.
+    sentry__atomic_fetch_and_add(&state->queued, -(long)dumped);
     // Sealing makes a failing in-flight send discard its envelope. Do it only
     // after the dump has written that envelope, or it is lost.
     sentry__retry_seal(state->retry);
@@ -1468,6 +1493,12 @@ void *
 sentry__http_transport_get_bgworker(sentry_transport_t *transport)
 {
     return sentry__transport_get_state(transport);
+}
+
+long
+sentry__http_transport_get_queued(sentry_transport_t *transport)
+{
+    return sentry__atomic_fetch(&http_transport_get_state(transport)->queued);
 }
 #endif
 

@@ -20,6 +20,7 @@
 
 **Fixes**:
 
+- Bound the HTTP transport's queue at 100 envelopes, so a program producing them faster than they can be sent no longer grows without limit. Envelopes past it are discarded and counted as `queue_overflow` in client reports.
 - Drop the outdated 1 GiB size limit for TUS attachment uploads. ([#2352](https://github.com/getsentry/sentry-native/pull/2352))
 - Native: detect daemon startup failure to avoid a 10s stall in `sentry_init` on Windows and Linux. ([#2349](https://github.com/getsentry/sentry-native/pull/2349))
 - Native/Linux: support sandboxed apps that restrict `/dev/shm` or `ptrace`, such as snaps and Flatpaks. ([#2347](https://github.com/getsentry/sentry-native/pull/2347))
