@@ -198,6 +198,10 @@ int sentry__envelope_write_to_cache(
 
 bool sentry__envelope_is_raw(const sentry_envelope_t *envelope);
 
+// Startup replays bypass transport queue limits so old runs lose no envelopes.
+void sentry__envelope_set_startup_replay(sentry_envelope_t *envelope);
+bool sentry__envelope_is_startup_replay(const sentry_envelope_t *envelope);
+
 size_t sentry__envelope_get_item_count(const sentry_envelope_t *envelope);
 sentry_envelope_item_t *sentry__envelope_get_item(
     const sentry_envelope_t *envelope, size_t idx);

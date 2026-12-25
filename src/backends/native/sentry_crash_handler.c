@@ -1020,6 +1020,10 @@ daemon_handling:
     sentry__leave_signal_handler();
     reset_signal_handlers();
 
+    if (sentry__atomic_fetch(&ctx->fatal_pending)) {
+        _exit(ctx->fatal_exit_code);
+    }
+
     if (!chain_at_start) {
         invoke_previous_signal_handler(signum, info, context);
     }

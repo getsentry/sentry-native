@@ -793,6 +793,7 @@ sentry__process_run_envelopes(
         }
         sentry_envelope_t *envelope = sentry__envelope_from_path(file);
         if (envelope) {
+            sentry__envelope_set_startup_replay(envelope);
             sentry_uuid_t event_id = sentry__envelope_get_event_id(envelope);
             sentry_path_t *marker = run_crash_marker_path(run_path, &event_id);
             // remove before invoking to prevent repeated callbacks

@@ -707,14 +707,15 @@ sentry__crash_ipc_init_app(sentry_mutex_t *init_mutex)
     // Build a file path for shared memory using the system temp directory.
     // Unlike shm_open(), regular files in $TMPDIR work inside App Sandbox.
     // $TMPDIR is per-app in sandbox (e.g. .../Containers/.../T/).
+    // The PID and thread ID together are unique among live processes, so a
+    // file that already exists was left behind by one that is gone.
     uint64_t tid = (uint64_t)pthread_self();
-    uint32_t id = (uint32_t)((getpid() ^ (tid & 0xFFFFFFFF)) & 0xFFFFFFFF);
     const char *tmpdir = getenv("TMPDIR");
     if (!tmpdir) {
         tmpdir = "/tmp";
     }
-    snprintf(ipc->shm_path, sizeof(ipc->shm_path), "%s/.sentry-shm-%08x",
-        tmpdir, id);
+    snprintf(ipc->shm_path, sizeof(ipc->shm_path),
+        "%s/.sentry-shm-%d-%016" PRIx64, tmpdir, (int)getpid(), tid);
 
     // Acquire mutex for exclusive access during initialization
     if (ipc->init_mutex) {
@@ -857,9 +858,9 @@ sentry__crash_ipc_init_app(sentry_mutex_t *init_mutex)
     fcntl(ipc->message_fd[0], F_SETFD, FD_CLOEXEC);
     fcntl(ipc->message_fd[1], F_SETFD, FD_CLOEXEC);
 
-    if (!shm_exists) {
-        sentry__crash_context_init(ipc->shmem);
-    }
+    // Reset even a file that already existed: whatever state it holds is a
+    // stale one, and a crash would not be captured if it is not READY.
+    sentry__crash_context_init(ipc->shmem);
 
     if (ipc->init_mutex) {
         sentry__mutex_unlock(ipc->init_mutex);
@@ -889,6 +890,10 @@ sentry__crash_ipc_init_daemon(pid_t app_pid, uint64_t app_tid,
 
     // Use the inherited shm_fd directly (no shm_open needed, sandbox-safe)
     ipc->shm_fd = shm_fd;
+    // Its path is only needed to unlink the file when the daemon finishes
+    if (fcntl(ipc->shm_fd, F_GETPATH, ipc->shm_path) < 0) {
+        ipc->shm_path[0] = '\0';
+    }
     ipc->shmem = mmap(NULL, SENTRY_CRASH_SHM_SIZE, PROT_READ | PROT_WRITE,
         MAP_SHARED, ipc->shm_fd, 0);
     if (ipc->shmem == MAP_FAILED) {

@@ -1594,6 +1594,17 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "crash-null")) {
         trigger_null_call();
     }
+    if (has_arg(argc, argv, "fatal-error")) {
+#ifdef SENTRY_PLATFORM_UNIX
+        if (has_arg(argc, argv, "block-sigabrt")) {
+            sigset_t abrt;
+            sigemptyset(&abrt);
+            sigaddset(&abrt, SIGABRT);
+            pthread_sigmask(SIG_BLOCK, &abrt, NULL);
+        }
+#endif
+        sentry_handle_fatal_error("bounds_check", "index 8 out of bounds", 101);
+    }
 #ifdef ASM_SYM
     if (has_arg(argc, argv, "crash-at-call-end")
         && crash_at_call_end_next() == 7) {

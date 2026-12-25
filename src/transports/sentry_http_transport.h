@@ -83,6 +83,7 @@ sentry_uuid_t sentry__http_transport_get_last_event_id(
 
 #ifdef SENTRY_UNITTEST
 void *sentry__http_transport_get_bgworker(sentry_transport_t *transport);
+long sentry__http_transport_get_queued(sentry_transport_t *transport);
 #endif
 
 #endif

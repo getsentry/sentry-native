@@ -16,9 +16,12 @@
 - Report the CPU architecture as `device.arch`. ([#2402](https://github.com/getsentry/sentry-native/pull/2402))
 - Report device and app memory in captured events and in crashes. ([#2378](https://github.com/getsentry/sentry-native/pull/2378))
 - Add an experimental flamegraph mode for app-hang events: `sentry_options_set_app_hang_mode(opts, SENTRY_APP_HANG_MODE_FLAMEGRAPH)` samples the hung thread and attaches a flamegraph. Linux, macOS and Windows (MSVC/ClangCL). ([#2383](https://github.com/getsentry/sentry-native/pull/2383), [#2384](https://github.com/getsentry/sentry-native/pull/2384), [#2400](https://github.com/getsentry/sentry-native/pull/2400), [#2405](https://github.com/getsentry/sentry-native/pull/2405), [#2406](https://github.com/getsentry/sentry-native/pull/2406), [#2411](https://github.com/getsentry/sentry-native/pull/2411))
+- Native: add `sentry_handle_fatal_error()` to report a runtime's trap or panic as a crash with its own type and message, keeping the runtime's exit code. ([#2429](https://github.com/getsentry/sentry-native/pull/2429))
 
 **Fixes**:
 
+- Bound the HTTP transport's queue at 100 envelopes, so a program producing them faster than they can be sent no longer grows without limit. New envelopes past it are discarded and counted as `queue_overflow` in client reports; startup replays from earlier runs bypass the cap so they are not lost.
+- Native/macOS: reset the crash state when a stale shared memory file is reused, so the crash is not dropped, and remove the file when the crash daemon finishes.
 - Drop the outdated 1 GiB size limit for TUS attachment uploads. ([#2352](https://github.com/getsentry/sentry-native/pull/2352))
 - Native: detect daemon startup failure to avoid a 10s stall in `sentry_init` on Windows and Linux. ([#2349](https://github.com/getsentry/sentry-native/pull/2349))
 - Native/Linux: support sandboxed apps that restrict `/dev/shm` or `ptrace`, such as snaps and Flatpaks. ([#2347](https://github.com/getsentry/sentry-native/pull/2347))
