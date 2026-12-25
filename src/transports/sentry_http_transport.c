@@ -55,9 +55,8 @@ typedef struct {
     volatile long queued;
 } http_transport_state_t;
 
-// At most this many envelopes wait to be sent; one past it is discarded as a
-// queue overflow, so a program producing them faster than they can be sent
-// does not grow without bound.
+// Live envelopes past this queue length are discarded as a queue overflow.
+// Startup replays bypass the limit so envelopes from earlier runs are not lost.
 #define HTTP_TRANSPORT_MAX_QUEUED 100
 
 #ifdef SENTRY_TRANSPORT_COMPRESSION
@@ -1286,8 +1285,9 @@ http_transport_send_envelope(sentry_envelope_t *envelope, void *transport_state)
 {
     sentry_bgworker_t *bgworker = transport_state;
     http_transport_state_t *state = sentry__bgworker_get_state(bgworker);
-    if (sentry__atomic_fetch_and_add(&state->queued, 1)
-        >= HTTP_TRANSPORT_MAX_QUEUED) {
+    long queued = sentry__atomic_fetch_and_add(&state->queued, 1);
+    if (!sentry__envelope_is_startup_replay(envelope)
+        && queued >= HTTP_TRANSPORT_MAX_QUEUED) {
         sentry__atomic_fetch_and_add(&state->queued, -1);
         SENTRY_WARN("discarding envelope: the transport queue is full");
         sentry__envelope_discard(

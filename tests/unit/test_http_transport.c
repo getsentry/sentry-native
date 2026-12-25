@@ -6,6 +6,7 @@
 #include "sentry_path.h"
 #include "sentry_string.h"
 #include "sentry_testsupport.h"
+#include "sentry_uuid.h"
 #include "sentry_value.h"
 #include "transports/sentry_http_transport.h"
 
@@ -403,6 +404,24 @@ send_test_event(sentry_options_t *options)
     sentry__transport_send_envelope(options->transport, envelope);
 }
 
+static void
+write_test_event(const sentry_options_t *options, const sentry_path_t *run_path)
+{
+    sentry_envelope_t *envelope = sentry__envelope_new(options);
+    TEST_ASSERT(!!envelope);
+    sentry_uuid_t event_id = sentry_uuid_new_v4();
+    sentry__envelope_add_event(
+        envelope, sentry__value_new_event_with_id(&event_id), NULL);
+    char *filename = sentry__uuid_as_filename(&event_id, ".envelope");
+    sentry_path_t *path
+        = filename ? sentry__path_join_str(run_path, filename) : NULL;
+    sentry_free(filename);
+    TEST_ASSERT(!!path);
+    TEST_ASSERT(sentry_envelope_write_to_path(envelope, path) == 0);
+    sentry_envelope_free(envelope);
+    sentry__path_free(path);
+}
+
 // Holds the worker inside its first send, so every later envelope waits.
 static void
 start_blocked(sentry_options_t *options, blocking_client_t *client)
@@ -491,6 +510,39 @@ count_envelopes(const sentry_path_t *dir)
     }
     sentry__pathiter_free(iter);
     return count;
+}
+
+SENTRY_TEST(http_transport_startup_replay_bypasses_queue_cap)
+{
+    blocking_client_t client = { 0 };
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_options_set_send_client_reports(options, false);
+    start_blocked(options, &client);
+
+    sentry_path_t *old_run
+        = sentry__path_join_str(options->database_path, "old.run");
+    TEST_ASSERT(!!old_run);
+    TEST_ASSERT(sentry__path_create_dir_all(old_run) == 0);
+    for (int i = 0; i < 150; i++) {
+        write_test_event(options, old_run);
+    }
+    TEST_CHECK_INT_EQUAL(count_envelopes(old_run), 150);
+
+    sentry__process_run_envelopes(options, old_run);
+    TEST_CHECK_INT_EQUAL(count_envelopes(old_run), 0);
+    TEST_CHECK_INT_EQUAL(
+        sentry__http_transport_get_queued(options->transport), 150);
+
+    sentry__atomic_store(&client.release, 1);
+    TEST_CHECK_INT_EQUAL(sentry_flush(5000), 0);
+    TEST_CHECK_INT_EQUAL(sentry__atomic_fetch(&client.sent), 151);
+    TEST_CHECK_INT_EQUAL(
+        sentry__http_transport_get_queued(options->transport), 0);
+
+    sentry_close();
+    sentry__path_remove_all(old_run);
+    sentry__path_free(old_run);
 }
 
 SENTRY_TEST(http_transport_queue_dumped_at_shutdown)

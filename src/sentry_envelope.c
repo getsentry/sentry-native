@@ -26,6 +26,7 @@ struct sentry_envelope_item_s {
 
 struct sentry_envelope_s {
     bool is_raw;
+    bool is_startup_replay;
     union {
         struct {
             sentry_value_t headers;
@@ -1464,6 +1465,20 @@ bool
 sentry__envelope_is_raw(const sentry_envelope_t *envelope)
 {
     return envelope && envelope->is_raw;
+}
+
+void
+sentry__envelope_set_startup_replay(sentry_envelope_t *envelope)
+{
+    if (envelope) {
+        envelope->is_startup_replay = true;
+    }
+}
+
+bool
+sentry__envelope_is_startup_replay(const sentry_envelope_t *envelope)
+{
+    return envelope && envelope->is_startup_replay;
 }
 
 size_t
