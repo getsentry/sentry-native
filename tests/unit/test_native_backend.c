@@ -31,6 +31,10 @@
 #    if defined(SENTRY_PLATFORM_ANDROID)
 #        include <sys/socket.h>
 #    endif
+#    if defined(SENTRY_PLATFORM_MACOS)
+#        include <pthread.h>
+#        include <unistd.h>
+#    endif
 
 static void
 noop_crashed_last_run(const sentry_envelope_t *envelope, void *user_data)
@@ -742,6 +746,65 @@ SENTRY_TEST(crash_context_init)
     TEST_CHECK(((unsigned char *)&ctx->modules[0])[0] == 0xA5);
 
     sentry_free(ctx);
+#else
+    SKIP_TEST();
+#endif
+}
+
+/**
+ * A shared memory file left behind by a process that is gone holds whatever
+ * state that process ended in. Reusing it must reset the state, or the crash
+ * handler would find it not READY and drop the next crash.
+ */
+SENTRY_TEST(crash_ipc_reuses_stale_shm)
+{
+#if defined(SENTRY_BACKEND_NATIVE) && defined(SENTRY_PLATFORM_MACOS)
+    sentry_crash_ipc_t *stale = sentry__crash_ipc_init_app(NULL);
+    TEST_ASSERT(!!stale);
+    sentry__atomic_store(&stale->shmem->state, SENTRY_CRASH_STATE_DONE);
+    stale->shmem->sequence = 42;
+
+    // the same thread asks for the same file while it still exists
+    sentry_crash_ipc_t *ipc = sentry__crash_ipc_init_app(NULL);
+    TEST_ASSERT(!!ipc);
+    TEST_CHECK_STRING_EQUAL(ipc->shm_path, stale->shm_path);
+    TEST_CHECK_INT_EQUAL(
+        sentry__atomic_fetch(&ipc->shmem->state), SENTRY_CRASH_STATE_READY);
+    TEST_CHECK_INT_EQUAL(ipc->shmem->sequence, 0);
+    TEST_CHECK_INT_EQUAL(ipc->shmem->magic, SENTRY_CRASH_MAGIC);
+    // the claim the crash handler makes before it notifies the daemon
+    TEST_CHECK(sentry__atomic_compare_swap(&ipc->shmem->state,
+        SENTRY_CRASH_STATE_READY, SENTRY_CRASH_STATE_CRASHING));
+
+    sentry__crash_ipc_free(ipc);
+    sentry__crash_ipc_free(stale);
+#else
+    SKIP_TEST();
+#endif
+}
+
+/**
+ * The daemon gets the shared memory as an open file, and must still be able
+ * to unlink it when it finishes, or every crash leaves a file behind.
+ */
+SENTRY_TEST(crash_ipc_daemon_unlinks_shm)
+{
+#if defined(SENTRY_BACKEND_NATIVE) && defined(SENTRY_PLATFORM_MACOS)
+    sentry_crash_ipc_t *app = sentry__crash_ipc_init_app(NULL);
+    TEST_ASSERT(!!app);
+    char path[SENTRY_CRASH_MAX_PATH];
+    snprintf(path, sizeof(path), "%s", app->shm_path);
+    TEST_CHECK(access(path, F_OK) == 0);
+
+    sentry_crash_ipc_t *daemon = sentry__crash_ipc_init_daemon(getpid(),
+        (uint64_t)pthread_self(), dup(app->notify_pipe[0]),
+        dup(app->ready_pipe[1]), dup(app->shm_fd), dup(app->message_fd[1]));
+    TEST_ASSERT(!!daemon);
+    sentry__crash_ipc_unlink(daemon);
+    TEST_CHECK(access(path, F_OK) != 0);
+    sentry__crash_ipc_free(daemon);
+
+    sentry__crash_ipc_free(app);
 #else
     SKIP_TEST();
 #endif
