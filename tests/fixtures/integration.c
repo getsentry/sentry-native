@@ -827,6 +827,49 @@ run_threads(thread_func_t func)
 void crash_malloc_locked(void (*crash)(void));
 #endif
 
+void crash_at_call_end_target(void);
+void
+crash_at_call_end_target(void)
+{
+    sentry_crash();
+}
+
+// crash_at_call_end ends on its call, so its return address is the first
+// instruction of crash_at_call_end_next. Assembly, because C compilers pad a
+// call to a noreturn function on arm64.
+#if (defined(__APPLE__) || defined(__linux__))                                 \
+    && (defined(__aarch64__) || defined(__x86_64__))
+#    if defined(__APPLE__)
+#        define ASM_SYM(name) "_" #name
+#        define ASM_FUNC(name) ".globl " ASM_SYM(name) "\n" ASM_SYM(name) ":\n"
+#        define ASM_END(name) ""
+#    else
+// ELF symbolizers only match symbols with a function type and a size.
+#        define ASM_SYM(name) #name
+#        define ASM_FUNC(name)                                                 \
+            ".globl " #name "\n.type " #name ", @function\n" #name ":\n"
+#        define ASM_END(name) ".size " #name ", .-" #name "\n"
+#    endif
+#    if defined(__aarch64__)
+#        define ASM_CALL "stp x29, x30, [sp, #-16]!\nmov x29, sp\nbl "
+#        define ASM_RET7 "mov x0, #7\nret\n"
+#    else
+#        define ASM_CALL "push %rbp\nmov %rsp, %rbp\ncall "
+#        define ASM_RET7 "mov $7, %eax\nret\n"
+#    endif
+// clang-format off
+__asm__(".text\n.p2align 4\n"
+        ASM_FUNC(crash_at_call_end)
+        ASM_CALL ASM_SYM(crash_at_call_end_target) "\n"
+        ASM_END(crash_at_call_end)
+        ASM_FUNC(crash_at_call_end_next)
+        ASM_RET7
+        ASM_END(crash_at_call_end_next));
+// clang-format on
+void crash_at_call_end(void);
+int crash_at_call_end_next(void);
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -1551,6 +1594,12 @@ main(int argc, char **argv)
     if (has_arg(argc, argv, "crash-null")) {
         trigger_null_call();
     }
+#ifdef ASM_SYM
+    if (has_arg(argc, argv, "crash-at-call-end")
+        && crash_at_call_end_next() == 7) {
+        crash_at_call_end();
+    }
+#endif
 #ifdef SENTRY_PLATFORM_LINUX
     if (has_arg(argc, argv, "crash-high-address")) {
 #    ifdef MAP_FIXED_NOREPLACE

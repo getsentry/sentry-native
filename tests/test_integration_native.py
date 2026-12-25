@@ -6,6 +6,7 @@ multi-thread capture, and FPU/SIMD register capture on all platforms.
 """
 
 import os
+import platform
 import queue
 import shutil
 import signal
@@ -2450,3 +2451,30 @@ def test_native_wait_for_upload(cmake, httpserver):
 
     # A container stops with the crashed app, killing the daemon mid-upload.
     assert responded and responded[0] <= exited
+
+
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux")
+    or is_wine
+    or is_x86
+    or platform.machine().lower() not in ("arm64", "aarch64", "x86_64", "amd64"),
+    reason="needs the assembly fixture",
+)
+def test_native_caller_frame_at_call_end(cmake, httpserver):
+    tmp_path = cmake(["sentry_test_integration"], {"SENTRY_BACKEND": "native"})
+    httpserver.expect_oneshot_request("/api/123456/envelope/").respond_with_data("OK")
+    with httpserver.wait(timeout=10) as waiting:
+        run_crash(
+            tmp_path,
+            "sentry_test_integration",
+            ["log", "crash-at-call-end"],
+            env=dict(os.environ, SENTRY_DSN=make_dsn(httpserver)),
+            wait_for_daemon=True,
+        )
+    assert waiting.result
+
+    envelope = Envelope.deserialize(httpserver.log[0][0].get_data())
+    frames = envelope.get_event()["exception"]["values"][0]["stacktrace"]["frames"]
+    functions = [f.get("function") or "" for f in frames]
+    assert any(f.endswith("crash_at_call_end") for f in functions), functions
+    assert not any(f.endswith("crash_at_call_end_next") for f in functions), functions
