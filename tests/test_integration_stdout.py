@@ -13,6 +13,7 @@ from .assertions import (
     assert_breadcrumb,
     assert_stacktrace,
     assert_event,
+    assert_event_meta,
     assert_inproc_crash,
     assert_minidump,
     assert_before_send,
@@ -20,9 +21,12 @@ from .assertions import (
     assert_no_crash_timestamp,
     assert_breakpad_crash,
     assert_exception,
+    assert_crash_hint_attachments,
     wait_for,
+    assert_crash_stack,
+    assert_memory_context,
 )
-from .conditions import has_breakpad, has_files, is_qemu, is_wine
+from .conditions import has_breakpad, has_files, is_android, is_qemu, is_wine
 
 
 @pytest.mark.skipif(is_qemu, reason="unreliable under qemu-user")
@@ -37,14 +41,14 @@ def test_capture_stdout(cmake):
         ["sentry_test_integration"],
         {
             "SENTRY_BACKEND": "none",
-            "SENTRY_TRANSPORT": "none",
+            "SENTRY_TRANSPORT": "stdout",
         },
     )
 
     output = check_output(
         tmp_path,
         "sentry_test_integration",
-        ["stdout", "attachment", "capture-event", "add-stacktrace"],
+        ["attachment", "capture-event", "add-stacktrace"],
     )
     envelope = Envelope.deserialize(output)
 
@@ -54,6 +58,8 @@ def test_capture_stdout(cmake):
     assert_stacktrace(envelope)
 
     assert_event(envelope)
+    if not is_android:
+        assert_memory_context(envelope.get_event())
 
 
 @pytest.mark.skipif(is_qemu, reason="unreliable under qemu-user")
@@ -260,18 +266,6 @@ def run_crash_stdout_for(backend, cmake, example_args):
     return run_stdout_for(backend, cmake, ["attachment", "crash"] + example_args)
 
 
-def assert_crash_hint_attachments(envelope, callback):
-    assert not any(
-        item.headers.get("filename") in ("CMakeCache.txt", "bytes.bin")
-        for item in envelope
-    )
-    assert any(
-        item.headers.get("filename") == "callback.txt"
-        and item.payload.bytes == callback.replace("-", "_").encode()
-        for item in envelope
-    )
-
-
 def test_inproc_crash_stdout(cmake):
     tmp_path, output = run_crash_stdout_for("inproc", cmake, [])
 
@@ -282,6 +276,8 @@ def test_inproc_crash_stdout(cmake):
     assert_breadcrumb(envelope)
     assert_attachment(envelope)
     assert_inproc_crash(envelope)
+    if not is_android:
+        assert_memory_context(envelope.get_event())
 
 
 @pytest.mark.parametrize(
@@ -349,9 +345,12 @@ def test_inproc_crash_stdout_before_send(cmake):
     assert_no_crash_timestamp(has_files, tmp_path)
     assert_meta(envelope, integration="inproc")
     assert_breadcrumb(envelope)
-    assert_crash_hint_attachments(envelope, "before-send")
+    snapshot = assert_crash_hint_attachments(envelope, "before-send")
+    assert_event_meta(snapshot, integrations=["inproc"])
+    assert snapshot["debug_meta"] == envelope.get_event()["debug_meta"]
     assert_inproc_crash(envelope)
     assert_before_send(envelope)
+    assert_crash_stack(snapshot)
 
 
 @pytest.mark.skipif(is_qemu, reason="unreliable under qemu-user")
@@ -378,8 +377,10 @@ def test_inproc_crash_stdout_before_send_and_on_crash(cmake):
     assert_no_crash_timestamp(has_files, tmp_path)
     assert_meta(envelope, integration="inproc")
     assert_breadcrumb(envelope)
-    assert_crash_hint_attachments(envelope, "on-crash")
+    snapshot = assert_crash_hint_attachments(envelope, "on-crash")
+    assert snapshot["debug_meta"] == envelope.get_event()["debug_meta"]
     assert_inproc_crash(envelope)
+    assert_crash_stack(snapshot)
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,6 @@ typedef struct {
     uint64_t last_heartbeat_ms;
 } sentry_app_hang_latch_t;
 
-uint64_t sentry__app_hang_current_tid(void);
 sentry_app_hang_latch_t sentry__app_hang_current_latch(void);
 void sentry__app_hang_latch_reset(void);
 
@@ -31,5 +30,6 @@ bool sentry__app_hang_is_paused(void);
 
 sentry_value_t sentry__app_hang_make_event(
     void **ips, size_t frame_count, uint64_t freeze_ms);
+sentry_value_t sentry__app_hang_make_debug_meta(sentry_value_t modules);
 
 #endif

@@ -414,12 +414,19 @@ construct_log(const sentry_options_t *options, sentry_level_t level,
     va_copy(args_copy_2, args);
     va_copy(args_copy_3, args);
 
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 6269) // va_arg() skips the attributes
+#endif
     // Skip the first argument (attributes) if using custom attributes
     if (sentry_options_get_logs_with_attributes(options)) {
         va_arg(args_copy_1, sentry_value_t);
         va_arg(args_copy_2, sentry_value_t);
         va_arg(args_copy_3, sentry_value_t);
     }
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#endif
 
     int len = vsnprintf(NULL, 0, message, args_copy_1) + 1;
     va_end(args_copy_1);

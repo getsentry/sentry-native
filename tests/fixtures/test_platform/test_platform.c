@@ -13,8 +13,6 @@ register_platform(
     sentry_value_set_by_key(device, "name", sentry_value_new_string("Test"));
     sentry_value_set_by_key(
         device, "model", sentry_value_new_string("test-model"));
-    sentry_value_set_by_key(
-        device, "arch", sentry_value_new_string("test-arch"));
     sentry_scope_set_context(scope, "device", device);
 }
 

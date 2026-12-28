@@ -33,6 +33,10 @@ bin/
 obj/
 sentry-native.sln
 *.csproj.user
+*.vcxproj.user
+/tests/fixtures/winui/*/
+/tests/fixtures/winui/*.sln
+/tests/fixtures/winui/*.vcxproj.user
 
 # clangd
 .cache

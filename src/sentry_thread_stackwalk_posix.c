@@ -6,6 +6,7 @@
 
 #    include "sentry_app_hang_latch.h" // SENTRY_APP_HANG_MAX_FRAMES
 #    include "sentry_logger.h"
+#    include "sentry_sync.h"
 
 #    include <dirent.h>
 #    include <errno.h>
@@ -27,8 +28,6 @@
 #    if defined(SENTRY_WITH_UNWINDER_LIBUNWINDSTACK)
 #        include "sentry.h"
 #    endif
-
-#    define SENTRY_APP_HANG_SIGNAL (SIGRTMIN + 4)
 
 // Each sample uses its own slot. A handler that runs after its sample timed
 // out writes only to its own slot, which nobody reads anymore. A slot is reused
@@ -61,7 +60,7 @@ static size_t g_next_slot = 0;
 static sample_slot_t *
 claim_slot(void)
 {
-    const pid_t tid = (pid_t)syscall(SYS_gettid);
+    const pid_t tid = (pid_t)sentry__current_tid();
     for (size_t i = 0; i < SENTRY_APP_HANG_SAMPLE_SLOTS; i++) {
         sample_slot_t *slot = &g_slots[i];
         __atomic_fetch_add(&slot->running, 1, __ATOMIC_ACQ_REL);
@@ -187,15 +186,14 @@ ensure_installed(void)
     // dl_iterate_phdr for the first time inside the signal handler.
     unw_context_t uc;
     unw_cursor_t cur;
-#        ifdef __clang__
+#        ifdef __GNUC__
 // This pragma is required to build with Werror on ARM64 Ubuntu
-#            pragma clang diagnostic push
-#            pragma clang diagnostic ignored                                   \
-                "-Wgnu-statement-expression-from-macro-expansion"
+#            pragma GCC diagnostic push
+#            pragma GCC diagnostic ignored "-Wpedantic"
 #        endif
     int got_context = unw_getcontext(&uc);
-#        ifdef __clang__
-#            pragma clang diagnostic pop
+#        ifdef __GNUC__
+#            pragma GCC diagnostic pop
 #        endif
     if (got_context == 0 && unw_init_local(&cur, &uc) == 0) {
         for (int i = 0; i < 5 && unw_step(&cur) > 0; i++) { }
@@ -219,36 +217,81 @@ deadline_after(uint64_t timeout_ms)
     return ts;
 }
 
-// A signal from an earlier sample is still pending on a thread that blocks the
-// signal or does not run. Waiting for it again would only use up the timeout
-// and queue one more signal. `SigBlk` cannot be used instead: tools such as
-// valgrind block all signals of every thread in the kernel.
-static bool
-is_signal_pending(uint64_t tid)
+// Reads `/proc/self/task/<tid>/status` into `buf` with open/read: this runs
+// before every sample, and stdio would allocate. Returns the length, or -1
+// with `errno` set.
+static ssize_t
+read_thread_status(uint64_t tid, char *buf, size_t size)
 {
-    // Reads with open/read and a stack buffer: this runs before every sample,
-    // and stdio would allocate.
     char status_path[64];
     snprintf(status_path, sizeof(status_path), "/proc/self/task/%llu/status",
         (unsigned long long)tid);
     int fd = open(status_path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        return false;
+        return -1;
     }
-    char status[4096];
-    ssize_t len = read(fd, status, sizeof(status) - 1);
+    ssize_t len = read(fd, buf, size - 1);
+    const int error = errno;
     close(fd);
-    if (len <= 0) {
-        return false;
+    errno = error;
+    if (len >= 0) {
+        buf[len] = '\0';
     }
-    status[len] = '\0';
-    const char *sig_pnd = strstr(status, "SigPnd:");
-    if (!sig_pnd) {
-        return false;
+    return len;
+}
+
+// The value of a field of the status file, or NULL. Fields start a line: the
+// first line, `Name:`, holds the thread's name, which can contain anything.
+static const char *
+status_field(const char *status, const char *field)
+{
+    const size_t field_len = strlen(field);
+    for (const char *line = status; line && *line;) {
+        if (strncmp(line, field, field_len) == 0) {
+            const char *value = line + field_len;
+            while (*value == ' ' || *value == '\t') {
+                value++;
+            }
+            return value;
+        }
+        line = strchr(line, '\n');
+        if (line) {
+            line++;
+        }
     }
-    unsigned long long pending
-        = strtoull(sig_pnd + sizeof("SigPnd:") - 1, NULL, 16);
-    return pending & (1ULL << (SENTRY_APP_HANG_SIGNAL - 1));
+    return NULL;
+}
+
+sentry_thread_state_t
+sentry__thread_state(uint64_t tid)
+{
+    char status[4096];
+    if (read_thread_status(tid, status, sizeof(status)) < 0) {
+        return errno == ENOENT || errno == ESRCH ? SENTRY_THREAD_GONE
+                                                 : SENTRY_THREAD_RUNNABLE;
+    }
+    const char *state = status_field(status, "State:");
+    if (state) {
+        switch (*state) {
+        case 'D':
+            return SENTRY_THREAD_UNINTERRUPTIBLE;
+        case 'Z':
+        case 'X':
+            return SENTRY_THREAD_GONE;
+        default:
+            break;
+        }
+    }
+    // A signal from an earlier sample is still pending on a thread that blocks
+    // the signal or does not run. `SigBlk` cannot be used instead: tools such
+    // as valgrind block all signals of every thread in the kernel.
+    const char *sig_pnd = status_field(status, "SigPnd:");
+    if (sig_pnd
+        && (strtoull(sig_pnd, NULL, 16)
+            & (1ULL << (SENTRY_APP_HANG_SIGNAL - 1)))) {
+        return SENTRY_THREAD_SIGNAL_PENDING;
+    }
+    return SENTRY_THREAD_RUNNABLE;
 }
 
 // Returns a slot that no handler runs in, after clearing what a timed-out
@@ -290,7 +333,7 @@ size_t
 sentry__thread_stackwalk(
     uint64_t target_tid, void **ips, size_t max, uint64_t timeout_ms)
 {
-    if (!ensure_installed() || is_signal_pending(target_tid)) {
+    if (!ensure_installed()) {
         return 0;
     }
     sample_slot_t *slot = acquire_slot();

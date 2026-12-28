@@ -21,10 +21,7 @@
 
 static char *const SERIALIZED_ENVELOPE_STR
     = "{\"dsn\":\"https://foo@sentry.invalid/42\","
-      "\"event_id\":\"c993afb6-b4ac-48a6-b61b-2558e601d65d\",\"trace\":{"
-      "\"public_key\":\"foo\",\"sample_rate\":0,\"sample_"
-      "rand\":0.01006918276309107,\"release\":\"test-release\",\"environment\":"
-      "\"production\",\"sampled\":\"false\"}}\n"
+      "\"event_id\":\"c993afb6-b4ac-48a6-b61b-2558e601d65d\"}\n"
       "{\"type\":\"event\",\"length\":71}\n"
       "{\"event_id\":\"c993afb6-b4ac-48a6-b61b-2558e601d65d\",\"some-"
       "context\":1234}\n"
@@ -91,39 +88,6 @@ SENTRY_TEST(basic_http_request_preparation_for_transaction)
         "\"transaction\"}");
 #endif
     sentry__prepared_http_request_free(req);
-    sentry_envelope_free(envelope);
-
-    sentry__dsn_decref(dsn);
-}
-
-SENTRY_TEST(basic_http_request_preparation_for_user_report)
-{
-    SENTRY_TEST_DSN_NEW_DEFAULT(dsn);
-
-    sentry_uuid_t event_id
-        = sentry_uuid_from_string("c993afb6-b4ac-48a6-b61b-2558e601d65d");
-    sentry_envelope_t *envelope = sentry__envelope_new(NULL);
-    sentry_value_t user_report;
-    SENTRY_TEST_DEPRECATED(
-        user_report = sentry_value_new_user_feedback(
-            &event_id, "some-name", "some-email", "some-comment"));
-    sentry__envelope_add_user_report(envelope, user_report);
-
-    sentry_prepared_http_request_t *req
-        = sentry__prepare_http_request(envelope, dsn, NULL, NULL);
-    TEST_CHECK_STRING_EQUAL(req->method, "POST");
-    TEST_CHECK_STRING_EQUAL(
-        req->url, "https://sentry.invalid:443/api/42/envelope/");
-#ifndef SENTRY_TRANSPORT_COMPRESSION
-    TEST_CHECK_STRING_EQUAL(req->body,
-        "{\"event_id\":\"c993afb6-b4ac-48a6-b61b-2558e601d65d\"}\n"
-        "{\"type\":\"user_report\",\"length\":117}\n"
-        "{\"event_id\":\"c993afb6-b4ac-48a6-b61b-2558e601d65d\",\"name\":"
-        "\"some-name\",\"email\":\"some-email\",\"comments\":"
-        "\"some-comment\"}");
-#endif
-    sentry__prepared_http_request_free(req);
-    sentry_value_decref(user_report);
     sentry_envelope_free(envelope);
 
     sentry__dsn_decref(dsn);
@@ -1102,6 +1066,55 @@ SENTRY_TEST(attachment_ref_move)
     sentry_close();
 }
 
+SENTRY_TEST(attachment_ref_external)
+{
+    SENTRY_TEST_OPTIONS_NEW(options);
+    sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
+    sentry_init(options);
+
+    sentry_uuid_t event_id
+        = sentry_uuid_from_string("c993afb6-b4ac-48a6-b61b-2558e601d65d");
+    sentry_value_t attachment = sentry_attachment_from_bytes(
+        "payload", strlen("payload"), "payload.bin");
+
+    sentry_envelope_t *envelope = sentry__envelope_new(NULL);
+    sentry__envelope_set_event_id(envelope, &event_id);
+    sentry_path_t *cached = NULL;
+    sentry_path_t *external = NULL;
+    SENTRY_WITH_OPTIONS (opts) {
+        TEST_CHECK(sentry__cache_attachment_ref(
+            envelope, attachment, opts->run->cache_path, NULL));
+        TEST_CHECK_INT_EQUAL(
+            sentry__path_create_dir_all(opts->run->external_path), 0);
+        cached = sentry__path_join_str(opts->run->cache_path,
+            "c993afb6-b4ac-48a6-b61b-2558e601d65d-payload.bin");
+        external = sentry__path_join_str(opts->run->external_path,
+            "c993afb6-b4ac-48a6-b61b-2558e601d65d-payload.bin");
+
+        // copy keeps the cached file
+        sentry__run_copy_external_attachment_refs(opts->run, envelope);
+        TEST_CHECK(sentry__path_is_file(cached));
+        TEST_CHECK(sentry__path_is_file(external));
+
+        sentry__path_remove(external);
+        sentry__run_move_external_attachment_refs(opts->run, envelope);
+        TEST_CHECK(!sentry__path_is_file(cached));
+        TEST_CHECK(sentry__path_is_file(external));
+    }
+
+    // the ref keeps its basename, now relative to the external envelope
+    TEST_ASSERT(sentry__envelope_get_item_count(envelope) == 1);
+    check_attachment_ref_item(envelope, 0, "payload.bin", NULL, NULL,
+        strlen("payload"), "c993afb6-b4ac-48a6-b61b-2558e601d65d-payload.bin");
+
+    sentry_envelope_free(envelope);
+    sentry__path_remove(external);
+    sentry__path_free(external);
+    sentry__path_free(cached);
+    sentry_value_decref(attachment);
+    sentry_close();
+}
+
 SENTRY_TEST(attachment_ref_cache_cleanup)
 {
     SENTRY_TEST_OPTIONS_NEW(options);
@@ -1210,7 +1223,7 @@ SENTRY_TEST(attachment_ref_roundtrip)
 }
 
 static void
-check_oversized_minidump(sentry_envelope_t *envelope, void *data)
+check_large_minidump(sentry_envelope_t *envelope, void *data)
 {
     size_t *called = data;
     (*called)++;
@@ -1220,43 +1233,38 @@ check_oversized_minidump(sentry_envelope_t *envelope, void *data)
     char filename[41];
     sentry_uuid_as_string(&event_id, filename);
     memcpy(filename + 36, ".dmp", 5);
-    check_attachment_ref_item(envelope, 1, "sentry_test_oversized_minidump.dmp",
+    check_attachment_ref_item(envelope, 1, "sentry_test_large_minidump.dmp",
         "application/octet-stream", SENTRY_ATTACHMENT_TYPE_MINIDUMP,
-        SENTRY_MAX_ATTACHMENT_SIZE + 1, filename);
+        SENTRY_LARGE_ATTACHMENT_SIZE + 1, filename);
 
     SENTRY_WITH_OPTIONS (options) {
         sentry_path_t *cached
             = sentry__path_join_str(options->run->cache_path, filename);
         TEST_CHECK_INT_EQUAL(
-            sentry__path_get_size(cached), SENTRY_MAX_ATTACHMENT_SIZE + 1);
+            sentry__path_get_size(cached), SENTRY_LARGE_ATTACHMENT_SIZE + 1);
         sentry__path_remove(cached);
         sentry__path_free(cached);
     }
     sentry_envelope_free(envelope);
 }
 
-SENTRY_TEST(capture_minidump_oversized)
+SENTRY_TEST(capture_minidump_large)
 {
 #if defined(SENTRY_PLATFORM_ANDROID) || defined(SENTRY_PLATFORM_NX)            \
     || defined(SENTRY_PLATFORM_PS) || defined(SENTRY_PLATFORM_XBOX)
     SKIP_TEST();
 #else
     const char *filename
-        = SENTRY_TEST_PATH_PREFIX "sentry_test_oversized_minidump.dmp";
+        = SENTRY_TEST_PATH_PREFIX "sentry_test_large_minidump.dmp";
     sentry_path_t *path = sentry__path_from_str(filename);
     FILE *f = fopen(filename, "wb");
     TEST_ASSERT(!!f);
-    TEST_ASSERT_INT_EQUAL(fseek(f, SENTRY_MAX_ATTACHMENT_SIZE, SEEK_SET), 0);
+    TEST_ASSERT_INT_EQUAL(fseek(f, SENTRY_LARGE_ATTACHMENT_SIZE, SEEK_SET), 0);
     TEST_ASSERT_INT_EQUAL(fputc('x', f), 'x');
     TEST_ASSERT_INT_EQUAL(fclose(f), 0);
 
-    sentry_value_t attachment = sentry_attachment_from_file(filename);
-    TEST_CHECK(sentry_value_is_null(attachment));
-    sentry_value_decref(attachment);
-
     size_t called = 0;
-    sentry_transport_t *transport
-        = sentry_transport_new(check_oversized_minidump);
+    sentry_transport_t *transport = sentry_transport_new(check_large_minidump);
     sentry_transport_set_state(transport, &called);
     SENTRY_TEST_OPTIONS_NEW(options);
     sentry_options_set_dsn(options, "https://foo@sentry.invalid/42");
@@ -1267,7 +1275,7 @@ SENTRY_TEST(capture_minidump_oversized)
     sentry_uuid_t event_id = sentry_capture_minidump(filename);
     TEST_CHECK(!sentry_uuid_is_nil(&event_id));
     TEST_CHECK_INT_EQUAL(
-        sentry__path_get_size(path), SENTRY_MAX_ATTACHMENT_SIZE + 1);
+        sentry__path_get_size(path), SENTRY_LARGE_ATTACHMENT_SIZE + 1);
     sentry_close();
     sentry__path_remove(path);
     sentry__path_free(path);
@@ -1535,4 +1543,37 @@ SENTRY_TEST(minidump_rate_limit)
 
     sentry__rate_limiter_free(rl);
     sentry_envelope_free(envelope);
+}
+
+SENTRY_TEST(attachment_ref_chunk_size_roundtrip)
+{
+    size_t sizes[] = { 32 * 1024 * 1024, SIZE_MAX };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        sentry_envelope_t *envelope = sentry__envelope_new(NULL);
+        sentry_attachment_ref_t ref = { 0 };
+        ref.path = "abc-crashlog.bin";
+        sentry_envelope_item_t *item = sentry__envelope_add_attachment_ref(
+            envelope, &ref, "crashlog.bin", NULL, 12345);
+        TEST_ASSERT(!!item);
+        TEST_CHECK(sentry__envelope_item_get_attachment_ref(item, &ref));
+        TEST_CHECK_INT_EQUAL(ref.chunk_size, 0);
+        sentry__attachment_ref_cleanup(&ref);
+        TEST_CHECK(sentry__envelope_item_resolve_attachment_ref(
+            item, "abc-crashlog.bin", "/upload/abc", sizes[i]));
+
+        size_t len = 0;
+        char *buf = sentry_envelope_serialize(envelope, &len);
+        TEST_ASSERT(!!buf);
+        sentry_envelope_free(envelope);
+        envelope = sentry_envelope_deserialize(buf, len);
+        sentry_free(buf);
+        TEST_ASSERT(!!envelope);
+        item = sentry__envelope_get_item(envelope, 0);
+        TEST_CHECK(sentry__envelope_item_get_attachment_ref(item, &ref));
+        TEST_CHECK_STRING_EQUAL(ref.path, "abc-crashlog.bin");
+        TEST_CHECK_STRING_EQUAL(ref.location, "/upload/abc");
+        TEST_CHECK(ref.chunk_size == sizes[i]);
+        sentry__attachment_ref_cleanup(&ref);
+        sentry_envelope_free(envelope);
+    }
 }

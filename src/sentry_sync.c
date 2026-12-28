@@ -7,6 +7,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+#    include <sys/syscall.h>
+#    include <unistd.h>
+#endif
+
 #ifdef SENTRY_PLATFORM_WINDOWS
 typedef HRESULT(WINAPI *pSetThreadDescription)(
     HANDLE hThread, PCWSTR lpThreadDescription);
@@ -36,8 +41,11 @@ thread_setname(sentry_threadid_t thread_id, const char *thread_name)
     // https://docs.microsoft.com/en-us/visualstudio/debugger/how-to-set-a-thread-name-in-native-code?view=vs-2019
 
     // approach 1: Windows 10 1607+
-    pSetThreadDescription func = (pSetThreadDescription)GetProcAddress(
-        GetModuleHandleA("kernel32.dll"), "SetThreadDescription");
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    pSetThreadDescription func = kernel32
+        ? (pSetThreadDescription)GetProcAddress(
+              kernel32, "SetThreadDescription")
+        : NULL;
     if (func) {
         wchar_t *thread_name_wstr = sentry__string_to_wstr(thread_name);
         HRESULT result = SUCCEEDED(func(thread_id, thread_name_wstr)) ? 0 : 1;
@@ -106,6 +114,24 @@ int
 sentry__thread_setname(sentry_threadid_t thread_id, const char *thread_name)
 {
     return thread_setname(thread_id, thread_name);
+}
+
+uint64_t
+sentry__current_tid(void)
+{
+#if defined(SENTRY_PLATFORM_LINUX) || defined(SENTRY_PLATFORM_ANDROID)
+    return (uint64_t)syscall(SYS_gettid);
+#elif defined(SENTRY_PLATFORM_MACOS)
+    // mach_thread_self() would leak a Mach port reference in signal handler
+    // context.
+    uint64_t tid = 0;
+    pthread_threadid_np(pthread_self(), &tid);
+    return tid;
+#elif defined(SENTRY_PLATFORM_WINDOWS)
+    return (uint64_t)GetCurrentThreadId();
+#else
+    return (uint64_t)(uintptr_t)pthread_self();
+#endif
 }
 
 typedef struct sentry_threadpool_task_s {
