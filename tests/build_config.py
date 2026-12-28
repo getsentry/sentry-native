@@ -145,6 +145,10 @@ def get_tsan_env():
         "second_deadlock_stack": 1,
         "suppressions": module_dir / "tsan.supp",
     }
+    if sys.platform == "darwin":
+        # TSan sleeps 1s at exit by default to catch shutdown races, which adds up
+        # with one process per test. The Linux jobs keep the default.
+        tsan_options["atexit_sleep_ms"] = 0
     return ":".join(f"{key}={value}" for key, value in tsan_options.items())
 
 
