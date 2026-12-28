@@ -111,6 +111,8 @@ Some of its behavior is controlled by env-variables:
   This accepts a comma-separated list, and currently has support for:
   - `asan`: Uses clangs AddressSanitizer and runs integration tests with the
     `detect_leaks` flag.
+  - `ubsan`: Uses clangs UndefinedBehaviorSanitizer. Findings abort the process.
+    Can be combined with `asan` or `tsan`.
   - `scan-build`: Runs the build through the `scan-build` tool.
   - `code-checker`: Uses the [`CodeChecker`](https://github.com/Ericsson/codechecker)
     tool for builds.

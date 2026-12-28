@@ -362,6 +362,14 @@ if(WITH_TSAN_OPTION)
 	link_libraries(-fsanitize=thread)
 endif()
 
+option(WITH_UBSAN_OPTION "Build sentry-native with undefined behavior sanitizer (requires clang)" OFF)
+if(WITH_UBSAN_OPTION)
+	# `function` rejects the `(void (*)(void *))` casts we use for cleanup callbacks
+	add_compile_options(-g -fsanitize=undefined -fno-sanitize=function
+		-fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+	link_libraries(-fsanitize=undefined)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE "RelWithDebInfo")
 endif()

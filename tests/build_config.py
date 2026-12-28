@@ -43,7 +43,7 @@ def get_platform_cmake_args():
     This handles:
     - 32-bit builds (TEST_X86)
     - Wine cross-builds (TEST_WINE)
-    - ASAN/TSAN sanitizers (RUN_ANALYZER)
+    - ASAN/TSAN/UBSAN sanitizers (RUN_ANALYZER)
     - ERROR_ON_WARNINGS -> SENTRY_ERROR_ON_WARNINGS
     - Additional CMAKE_DEFINES from environment
     """
@@ -100,6 +100,9 @@ def get_platform_cmake_args():
 
     if "tsan" in os.environ.get("RUN_ANALYZER", ""):
         args.append("-DWITH_TSAN_OPTION=ON")
+
+    if "ubsan" in os.environ.get("RUN_ANALYZER", ""):
+        args.append("-DWITH_UBSAN_OPTION=ON")
 
     if os.environ.get("ERROR_ON_WARNINGS"):
         args.append(f"-DSENTRY_ERROR_ON_WARNINGS={os.environ['ERROR_ON_WARNINGS']}")
@@ -193,6 +196,15 @@ def get_test_executable_cflags():
 
     if "tsan" in os.environ.get("RUN_ANALYZER", ""):
         cflags.append("-fsanitize=thread")
+
+    if "ubsan" in os.environ.get("RUN_ANALYZER", ""):
+        cflags.extend(
+            [
+                "-fsanitize=undefined",
+                "-fno-sanitize=function",
+                "-fno-sanitize-recover=undefined",
+            ]
+        )
 
     if "llvm-cov" in os.environ.get("RUN_ANALYZER", ""):
         cflags.extend(["-fprofile-instr-generate", "-fcoverage-mapping"])
