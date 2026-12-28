@@ -464,7 +464,7 @@ sentry_transaction_context_update_from_header_n(
     sentry_transaction_context_t *tx_ctx, const char *key, size_t key_len,
     const char *value, size_t value_len)
 {
-    if (!tx_ctx) {
+    if (!tx_ctx || !value) {
         return;
     }
 
