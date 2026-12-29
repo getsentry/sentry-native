@@ -1163,6 +1163,9 @@ SENTRY_TEST(value_stringify)
     rv = sentry_value_new_int32(INT32_MAX);
     STRINGIFY_AND_CHECK(rv, "2147483647");
 
+    rv = sentry_value_new_int32(INT32_MIN);
+    STRINGIFY_AND_CHECK(rv, "-2147483648");
+
     rv = sentry_value_new_double(3.14);
     STRINGIFY_AND_CHECK(rv, "3.14");
 

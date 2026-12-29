@@ -1227,6 +1227,7 @@ SENTRY_TEST(distributed_headers)
     sentry_transaction_context_update_from_header(
         tx_ctx, NULL, not_expected_header);
     sentry_transaction_context_update_from_header(tx_ctx, "sentry-trace", NULL);
+    sentry_transaction_context_update_from_header(tx_ctx, "baggage", NULL);
     sentry_transaction_context_update_from_header(
         tx_ctx, "nop", not_expected_header);
     sentry_transaction_context_update_from_header(
