@@ -138,16 +138,16 @@ jobs:
             os: ubuntu-22.04
             CC: clang-11
             CXX: clang++-11
-          - name: Linux (clang 20 + asan + llvm-cov)
+          - name: Linux (clang 20 + asan + ubsan + llvm-cov)
             os: ubuntu-24.04
             CC: clang-20
             CXX: clang++-20
-            RUN_ANALYZER: asan,llvm-cov
-          - name: Linux Arm64 (clang 20 + asan + llvm-cov)
+            RUN_ANALYZER: asan,ubsan,llvm-cov
+          - name: Linux Arm64 (clang 20 + asan + ubsan + llvm-cov)
             os: ubuntu-24.04-arm
             CC: clang-20
             CXX: clang++-20
-            RUN_ANALYZER: asan,llvm-cov
+            RUN_ANALYZER: asan,ubsan,llvm-cov
           - name: Linux (clang 20 + tsan)
             os: ubuntu-24.04
             CC: clang-20
@@ -189,10 +189,10 @@ jobs:
           - name: macOS 26 (xcode llvm)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
-          - name: macOS 26 (xcode llvm + tsan)
+          - name: macOS 26 (xcode llvm + tsan + ubsan)
             os: macos-26
             SYSTEM_VERSION_COMPAT: 0
-            RUN_ANALYZER: tsan
+            RUN_ANALYZER: tsan,ubsan
           - name: macOS 15 (xcode llvm + universal)
             os: macos-15
             SYSTEM_VERSION_COMPAT: 0

@@ -1,0 +1,3 @@
+# Third-party code with known findings, such as misaligned reads
+src:*/external/breakpad/*
+src:*/external/crashpad/*

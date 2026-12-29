@@ -362,6 +362,18 @@ if(WITH_TSAN_OPTION)
 	link_libraries(-fsanitize=thread)
 endif()
 
+option(WITH_UBSAN_OPTION "Build sentry-native with undefined behavior sanitizer (requires clang)" OFF)
+if(WITH_UBSAN_OPTION)
+	# `function` rejects the `(void (*)(void *))` casts we use for cleanup callbacks
+	# `vptr` needs the C++ runtime, which our C executables don't link
+	# (not for ASM: CMake may pick GCC for it, which doesn't know these options)
+	add_compile_options(-g -fsanitize=undefined
+		$<$<NOT:$<COMPILE_LANGUAGE:ASM>>:-fno-sanitize=function,vptr>
+		$<$<NOT:$<COMPILE_LANGUAGE:ASM>>:-fsanitize-ignorelist=${PROJECT_SOURCE_DIR}/tests/ubsan.ignore>
+		-fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+	link_libraries(-fsanitize=undefined)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE "RelWithDebInfo")
 endif()
