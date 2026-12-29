@@ -312,7 +312,7 @@ spinner(void *arg)
     sentry_app_hang_heartbeat(); // latch this thread
     while (sentry__atomic_fetch(&g_keep_spinning)) {
         // busy-wait: alive & sampleable but never heartbeats again -> hung
-        volatile unsigned int x = 0; // wraps around
+        volatile unsigned int x = 0; // unsigned: the sum overflows an int
         for (unsigned int i = 0; i < 100000; i++) {
             x += i;
         }
