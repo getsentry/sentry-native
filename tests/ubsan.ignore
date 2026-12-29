@@ -1,7 +1,3 @@
 # Third-party code with known findings, such as misaligned reads
 src:*/external/breakpad/*
 src:*/external/crashpad/*
-
-# Negates INT_MIN when formatting it; the output is correct
-[signed-integer-overflow]
-src:*/vendor/stb_sprintf.h
