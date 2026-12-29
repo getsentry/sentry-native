@@ -12,27 +12,133 @@
 #    include <string.h>
 
 #    if defined(__aarch64__)
-#        include <libunwind.h>
+#        include "unwinder/sentry_unwinder.h"
+
+#        include <dlfcn.h>
 #        include <mach-o/compact_unwind_encoding.h>
+#        include <mach-o/getsect.h>
 #        include <mach/mach_vm.h>
 
-// As in the unwinder: drop pointer-authentication bits.
-#        define STRIP_PAC(addr) ((uintptr_t)(addr) & 0x7fffffffffffull)
+// Whether `count` items of `item` bytes at `offset` fit in a section of `size`.
+static bool
+fits(uint64_t offset, uint64_t count, uint64_t item, uint64_t size)
+{
+    return offset <= size && count <= (size - offset) / item;
+}
 
-// Whether the function at `pc` keeps a frame record, from its compact unwind
-// encoding. Not while the thread is suspended: the lookup may take dyld's lock.
+// The compact unwind encoding that covers `pc`, from its image's
+// `__unwind_info`, or 0 if there is none. Adjacent functions with the same
+// encoding share one entry, so it tells the kind of function, not where it
+// starts. Not while the thread is suspended: `dladdr` takes dyld's lock.
+static compact_unwind_encoding_t
+unwind_encoding(uintptr_t pc)
+{
+    Dl_info image;
+    if (!dladdr((const void *)pc, &image) || !image.dli_fbase) {
+        return 0;
+    }
+    unsigned long size = 0;
+    const uint8_t *section
+        = getsectiondata((const struct mach_header_64 *)image.dli_fbase,
+            "__TEXT", "__unwind_info", &size);
+    const struct unwind_info_section_header *header = (const void *)section;
+    if (!section || !fits(0, 1, sizeof(*header), size)
+        || header->version != UNWIND_SECTION_VERSION || header->indexCount < 2
+        || !fits(header->indexSectionOffset, header->indexCount,
+            sizeof(struct unwind_info_section_header_index_entry), size)) {
+        return 0;
+    }
+    const struct unwind_info_section_header_index_entry *index
+        = (const void *)(section + header->indexSectionOffset);
+    const uint64_t offset = pc - (uintptr_t)image.dli_fbase;
+    // The last index entry only marks the end of the last function.
+    uint32_t lo = 0;
+    uint32_t hi = header->indexCount - 1;
+    if (offset < index[lo].functionOffset
+        || offset >= index[hi].functionOffset) {
+        return 0;
+    }
+    while (hi - lo > 1) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        *(index[mid].functionOffset <= offset ? &lo : &hi) = mid;
+    }
+    const uint32_t base = index[lo].functionOffset;
+    const uint32_t page_offset = index[lo].secondLevelPagesSectionOffset;
+    if (page_offset == 0 || !fits(page_offset, 1, sizeof(uint32_t), size)) {
+        return 0;
+    }
+    const uint8_t *page = section + page_offset;
+    const uint32_t kind = *(const uint32_t *)page;
+
+    if (kind == UNWIND_SECOND_LEVEL_REGULAR) {
+        const struct unwind_info_regular_second_level_page_header *regular
+            = (const void *)page;
+        if (!fits(page_offset, 1, sizeof(*regular), size)
+            || regular->entryCount == 0
+            || !fits((uint64_t)page_offset + regular->entryPageOffset,
+                regular->entryCount,
+                sizeof(struct unwind_info_regular_second_level_entry), size)) {
+            return 0;
+        }
+        const struct unwind_info_regular_second_level_entry *entries
+            = (const void *)(page + regular->entryPageOffset);
+        uint32_t first = 0;
+        uint32_t end = regular->entryCount;
+        while (end - first > 1) {
+            const uint32_t mid = first + (end - first) / 2;
+            *(entries[mid].functionOffset <= offset ? &first : &end) = mid;
+        }
+        return entries[first].encoding;
+    }
+    if (kind != UNWIND_SECOND_LEVEL_COMPRESSED) {
+        return 0;
+    }
+    const struct unwind_info_compressed_second_level_page_header *compressed
+        = (const void *)page;
+    if (!fits(page_offset, 1, sizeof(*compressed), size)
+        || compressed->entryCount == 0
+        || !fits((uint64_t)page_offset + compressed->entryPageOffset,
+            compressed->entryCount, sizeof(uint32_t), size)) {
+        return 0;
+    }
+    const uint32_t *entries
+        = (const void *)(page + compressed->entryPageOffset);
+    uint32_t first = 0;
+    uint32_t end = compressed->entryCount;
+    while (end - first > 1) {
+        const uint32_t mid = first + (end - first) / 2;
+        *(base + UNWIND_INFO_COMPRESSED_ENTRY_FUNC_OFFSET(entries[mid])
+                    <= offset
+                ? &first
+                : &end)
+            = mid;
+    }
+    // Encodings are numbered across the common array, then the page's own.
+    uint32_t encoding
+        = UNWIND_INFO_COMPRESSED_ENTRY_ENCODING_INDEX(entries[first]);
+    if (encoding < header->commonEncodingsArrayCount) {
+        return fits(header->commonEncodingsArraySectionOffset, encoding + 1,
+                   sizeof(compact_unwind_encoding_t), size)
+            ? ((const compact_unwind_encoding_t *)(section
+                  + header->commonEncodingsArraySectionOffset))[encoding]
+            : 0;
+    }
+    encoding -= header->commonEncodingsArrayCount;
+    if (encoding >= compressed->encodingsCount
+        || !fits((uint64_t)page_offset + compressed->encodingsPageOffset,
+            encoding + 1, sizeof(compact_unwind_encoding_t), size)) {
+        return 0;
+    }
+    return ((const compact_unwind_encoding_t *)(page
+        + compressed->encodingsPageOffset))[encoding];
+}
+
+// Whether the function at `pc` keeps a frame record.
 static bool
 keeps_frame_record(uintptr_t pc)
 {
-    unw_context_t context;
-    unw_cursor_t cursor;
-    unw_proc_info_t info;
-    // Setting the IP makes libunwind look up the function at `pc`.
-    return unw_getcontext(&context) == 0
-        && unw_init_local(&cursor, &context) == 0
-        && unw_set_reg(&cursor, UNW_REG_IP, pc) == 0
-        && unw_get_proc_info(&cursor, &info) == 0
-        && (info.format & UNWIND_ARM64_MODE_MASK) == UNWIND_ARM64_MODE_FRAME;
+    return (unwind_encoding(pc) & UNWIND_ARM64_MODE_MASK)
+        == UNWIND_ARM64_MODE_FRAME;
 }
 #    endif
 
@@ -168,11 +274,11 @@ sentry__thread_stackwalk(
 #    if defined(__aarch64__)
             // The link register and the return address saved in the frame
             // record at fp, read the way the unwinder reads them.
-            lr = STRIP_PAC(arm_thread_state64_get_lr(mctx.__ss));
+            lr = STRIP_PAC((uintptr_t)arm_thread_state64_get_lr(mctx.__ss));
             uintptr_t record[2];
             mach_vm_size_t size = 0;
             if (mach_vm_read_overwrite(task,
-                    STRIP_PAC(arm_thread_state64_get_fp(mctx.__ss)),
+                    STRIP_PAC((uintptr_t)arm_thread_state64_get_fp(mctx.__ss)),
                     sizeof(record), (mach_vm_address_t)record, &size)
                     == KERN_SUCCESS
                 && size == sizeof(record)) {

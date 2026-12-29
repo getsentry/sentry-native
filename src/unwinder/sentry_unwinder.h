@@ -9,6 +9,17 @@ typedef struct {
     uintptr_t lo, hi;
 } mem_range_t;
 
+// On arm64(e), return addresses may have Pointer Authentication Code (PAC) bits
+// set in the upper bits. These must be stripped before symbolization.
+// The mask 0x7fffffffffff keeps the lower 47 bits which is the actual address.
+// See:
+// https://developer.apple.com/documentation/security/preparing_your_app_to_work_with_pointer_authentication
+#if defined(__arm64__)
+#    define STRIP_PAC(addr) ((addr) & 0x7fffffffffffull)
+#else
+#    define STRIP_PAC(addr) (addr)
+#endif
+
 #if defined(SENTRY_PLATFORM_LINUX)
 
 #    include <stddef.h>

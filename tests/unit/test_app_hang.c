@@ -19,6 +19,7 @@
 #endif
 #if defined(SENTRY_PLATFORM_MACOS)
 #    include <dlfcn.h>
+#    include <ptrauth.h>
 #endif
 
 SENTRY_TEST(app_hang_should_capture)
@@ -1003,10 +1004,15 @@ SENTRY_TEST(app_hang_stackwalk_stale_link_register)
     for (int i = 0; i < 500 && g_lr_ticks == 0; i++) {
         sleep_ms(2);
     }
-    const void *spin = (const void *)lr_spin_calling;
-    const void *tick = (const void *)lr_tick;
+    // On arm64e, function pointers are signed; dladdr gives plain addresses.
+    const void *spin = ptrauth_strip(
+        (const void *)lr_spin_calling, ptrauth_key_function_pointer);
+    const void *tick
+        = ptrauth_strip((const void *)lr_tick, ptrauth_key_function_pointer);
     size_t in_spin = 0, in_tick = 0, made_up = 0, lost = 0;
-    for (int i = 0; i < 300; i++) {
+    // tick is a few instructions long: sample until both functions were hit,
+    // as many samples as that takes.
+    for (int i = 0; i < 20000 && (in_spin < 20 || in_tick < 20); i++) {
         void *ips[64];
         if (sentry__thread_stackwalk(tid, ips, 64, 1000) < 2) {
             continue;
@@ -1025,8 +1031,8 @@ SENTRY_TEST(app_hang_stackwalk_stale_link_register)
     sentry__atomic_store(&g_lr_spinning, 0);
     sentry__thread_join(thread);
 
-    TEST_CHECK(in_spin > 0);
-    TEST_CHECK(in_tick > 0);
+    TEST_CHECK(in_spin >= 20);
+    TEST_CHECK(in_tick >= 20);
     TEST_CHECK_(made_up == 0,
         "%zu of %zu samples in spin made it its own caller", made_up, in_spin);
     TEST_CHECK_(lost == 0, "%zu of %zu samples in tick lost their caller", lost,
