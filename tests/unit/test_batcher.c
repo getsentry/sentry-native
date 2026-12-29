@@ -932,6 +932,9 @@ SENTRY_TEST(batcher_full_pool_does_not_block)
     while ((logs < SENTRY_BATCHER_QUEUE_LENGTH
                || metrics < SENTRY_BATCHER_QUEUE_LENGTH)
         && sentry__monotonic_time() < deadline) {
+        // a batch can be flushed before it is full; flush the leftovers too
+        sentry__batcher_force_flush_begin(batcher);
+        sentry__batcher_force_flush_begin(metric_batcher);
         sentry_client_report_t report;
         sentry__client_report_save(&report);
         logs += report.counts[SENTRY_DISCARD_REASON_QUEUE_OVERFLOW]
