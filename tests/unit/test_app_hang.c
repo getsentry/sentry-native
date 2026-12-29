@@ -19,7 +19,14 @@
 #endif
 #if defined(SENTRY_PLATFORM_MACOS)
 #    include <dlfcn.h>
+#endif
+// On arm64e, function pointers are signed; dladdr gives plain addresses.
+#if defined(__arm64e__)
 #    include <ptrauth.h>
+#    define STRIP_PAC_FROM_FPTR(fptr)                                          \
+        ptrauth_strip(fptr, ptrauth_key_function_pointer)
+#else
+#    define STRIP_PAC_FROM_FPTR(fptr) (fptr)
 #endif
 
 SENTRY_TEST(app_hang_should_capture)
@@ -1004,11 +1011,8 @@ SENTRY_TEST(app_hang_stackwalk_stale_link_register)
     for (int i = 0; i < 500 && g_lr_ticks == 0; i++) {
         sleep_ms(2);
     }
-    // On arm64e, function pointers are signed; dladdr gives plain addresses.
-    const void *spin = ptrauth_strip(
-        (const void *)lr_spin_calling, ptrauth_key_function_pointer);
-    const void *tick
-        = ptrauth_strip((const void *)lr_tick, ptrauth_key_function_pointer);
+    const void *spin = STRIP_PAC_FROM_FPTR((const void *)lr_spin_calling);
+    const void *tick = STRIP_PAC_FROM_FPTR((const void *)lr_tick);
     size_t in_spin = 0, in_tick = 0, made_up = 0, lost = 0;
     // tick is a few instructions long: sample until both functions were hit,
     // as many samples as that takes.
