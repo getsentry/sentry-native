@@ -11,6 +11,140 @@
 #    include <stdbool.h>
 #    include <string.h>
 
+#    if defined(__aarch64__)
+#        include "unwinder/sentry_unwinder.h"
+
+#        include <dlfcn.h>
+#        include <mach-o/compact_unwind_encoding.h>
+#        include <mach-o/getsect.h>
+#        include <mach/mach_vm.h>
+
+// Whether `count` items of `item` bytes at `offset` fit in a section of `size`.
+static bool
+fits(uint64_t offset, uint64_t count, uint64_t item, uint64_t size)
+{
+    return offset <= size && count <= (size - offset) / item;
+}
+
+// The compact unwind encoding that covers `pc`, from its image's
+// `__unwind_info`, or 0 if there is none. Adjacent functions with the same
+// encoding share one entry, so it tells the kind of function, not where it
+// starts. Not while the thread is suspended: `dladdr` takes dyld's lock.
+static compact_unwind_encoding_t
+unwind_encoding(uintptr_t pc)
+{
+    Dl_info image;
+    if (!dladdr((const void *)pc, &image) || !image.dli_fbase) {
+        return 0;
+    }
+    unsigned long size = 0;
+    const uint8_t *section
+        = getsectiondata((const struct mach_header_64 *)image.dli_fbase,
+            "__TEXT", "__unwind_info", &size);
+    const struct unwind_info_section_header *header = (const void *)section;
+    if (!section || !fits(0, 1, sizeof(*header), size)
+        || header->version != UNWIND_SECTION_VERSION || header->indexCount < 2
+        || !fits(header->indexSectionOffset, header->indexCount,
+            sizeof(struct unwind_info_section_header_index_entry), size)) {
+        return 0;
+    }
+    const struct unwind_info_section_header_index_entry *index
+        = (const void *)(section + header->indexSectionOffset);
+    const uint64_t offset = pc - (uintptr_t)image.dli_fbase;
+    // The last index entry only marks the end of the last function.
+    uint32_t lo = 0;
+    uint32_t hi = header->indexCount - 1;
+    if (offset < index[lo].functionOffset
+        || offset >= index[hi].functionOffset) {
+        return 0;
+    }
+    while (hi - lo > 1) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        *(index[mid].functionOffset <= offset ? &lo : &hi) = mid;
+    }
+    const uint32_t base = index[lo].functionOffset;
+    const uint32_t page_offset = index[lo].secondLevelPagesSectionOffset;
+    if (page_offset == 0 || !fits(page_offset, 1, sizeof(uint32_t), size)) {
+        return 0;
+    }
+    const uint8_t *page = section + page_offset;
+    const uint32_t kind = *(const uint32_t *)page;
+
+    if (kind == UNWIND_SECOND_LEVEL_REGULAR) {
+        const struct unwind_info_regular_second_level_page_header *regular
+            = (const void *)page;
+        if (!fits(page_offset, 1, sizeof(*regular), size)
+            || regular->entryCount == 0
+            || !fits((uint64_t)page_offset + regular->entryPageOffset,
+                regular->entryCount,
+                sizeof(struct unwind_info_regular_second_level_entry), size)) {
+            return 0;
+        }
+        const struct unwind_info_regular_second_level_entry *entries
+            = (const void *)(page + regular->entryPageOffset);
+        uint32_t first = 0;
+        uint32_t end = regular->entryCount;
+        while (end - first > 1) {
+            const uint32_t mid = first + (end - first) / 2;
+            *(entries[mid].functionOffset <= offset ? &first : &end) = mid;
+        }
+        return entries[first].encoding;
+    }
+    if (kind != UNWIND_SECOND_LEVEL_COMPRESSED) {
+        return 0;
+    }
+    const struct unwind_info_compressed_second_level_page_header *compressed
+        = (const void *)page;
+    if (!fits(page_offset, 1, sizeof(*compressed), size)
+        || compressed->entryCount == 0
+        || !fits((uint64_t)page_offset + compressed->entryPageOffset,
+            compressed->entryCount, sizeof(uint32_t), size)) {
+        return 0;
+    }
+    const uint32_t *entries
+        = (const void *)(page + compressed->entryPageOffset);
+    uint32_t first = 0;
+    uint32_t end = compressed->entryCount;
+    while (end - first > 1) {
+        const uint32_t mid = first + (end - first) / 2;
+        *(base + UNWIND_INFO_COMPRESSED_ENTRY_FUNC_OFFSET(entries[mid])
+                    <= offset
+                ? &first
+                : &end)
+            = mid;
+    }
+    // Encodings are numbered across the common array, then the page's own.
+    uint32_t encoding
+        = UNWIND_INFO_COMPRESSED_ENTRY_ENCODING_INDEX(entries[first]);
+    if (encoding < header->commonEncodingsArrayCount) {
+        return fits(header->commonEncodingsArraySectionOffset, encoding + 1,
+                   sizeof(compact_unwind_encoding_t), size)
+            ? ((const compact_unwind_encoding_t *)(section
+                  + header->commonEncodingsArraySectionOffset))[encoding]
+            : 0;
+    }
+    encoding -= header->commonEncodingsArrayCount;
+    if (encoding >= compressed->encodingsCount
+        || !fits((uint64_t)page_offset + compressed->encodingsPageOffset,
+            encoding + 1, sizeof(compact_unwind_encoding_t), size)) {
+        return 0;
+    }
+    return ((const compact_unwind_encoding_t *)(page
+        + compressed->encodingsPageOffset))[encoding];
+}
+
+// Whether the function at `pc` keeps a frame record.
+// shortcut: a function whose kind is only in DWARF (UNWIND_ARM64_MODE_DWARF,
+// e.g. every function of a TSan build) counts as "no", so its stale frame
+// stays; read its __eh_frame entry if real hangs show such stale frames.
+static bool
+keeps_frame_record(uintptr_t pc)
+{
+    return (unwind_encoding(pc) & UNWIND_ARM64_MODE_MASK)
+        == UNWIND_ARM64_MODE_FRAME;
+}
+#    endif
+
 // The port of the thread with this id, to be deallocated by the caller, or
 // `MACH_PORT_NULL` if there is no such thread (it exited) or the threads
 // cannot be listed (`*listed` is then false). Kernel calls only.
@@ -109,6 +243,10 @@ sentry__thread_stackwalk(
 
     size_t n = 0;
     kern_return_t kr = KERN_SUCCESS;
+#    if defined(__aarch64__)
+    uintptr_t lr = 0;
+    uintptr_t saved_lr = 0;
+#    endif
     const kern_return_t suspended = thread_suspend(target);
     if (suspended == KERN_SUCCESS) {
         // Capture register state into a ucontext and unwind via the existing
@@ -136,9 +274,40 @@ sentry__thread_stackwalk(
             memset(&s, 0, sizeof(s));
             s.user_context = &uc;
             n = sentry_unwind_stack_from_ucontext(&s, ips, max);
+#    if defined(__aarch64__)
+            // The link register and the return address saved in the frame
+            // record at fp, read the way the unwinder reads them.
+            lr = STRIP_PAC((uintptr_t)arm_thread_state64_get_lr(mctx.__ss));
+            uintptr_t record[2];
+            mach_vm_size_t size = 0;
+            if (mach_vm_read_overwrite(task,
+                    STRIP_PAC((uintptr_t)arm_thread_state64_get_fp(mctx.__ss)),
+                    sizeof(record), (mach_vm_address_t)record, &size)
+                    == KERN_SUCCESS
+                && size == sizeof(record)) {
+                saved_lr = STRIP_PAC(record[1]);
+            }
+#    endif
         }
         thread_resume(target); // ALWAYS resume
     }
+#    if defined(__aarch64__)
+    // The unwinder reports the link register as the caller of the sampled
+    // function. That holds while the function has no frame record of its own.
+    // Once it has one and has made a call, the register is stale: it points
+    // back into the function itself, and the walk from fp already reported the
+    // real caller. A different saved value tells the unwinder walked from fp;
+    // without a readable record, the register is all there is.
+    // shortcut: also drops a real caller when sampled in a prologue or
+    // epilogue, before fp is set or after it is restored; decode those
+    // instructions if real flamegraphs show missing callers.
+    if (n >= 2 && lr && saved_lr && lr != saved_lr
+        && (uintptr_t)ips[1] + 1 == lr
+        && keeps_frame_record((uintptr_t)ips[0])) {
+        memmove(&ips[1], &ips[2], (n - 2) * sizeof(*ips));
+        n--;
+    }
+#    endif
     if (suspended != KERN_SUCCESS) {
         SENTRY_DEBUGF("app-hang: thread_suspend failed: %d", suspended);
     } else if (kr != KERN_SUCCESS) {

@@ -17,6 +17,17 @@
 #    include <sys/syscall.h>
 #    include <unistd.h>
 #endif
+#if defined(SENTRY_PLATFORM_MACOS)
+#    include <dlfcn.h>
+#endif
+// On arm64e, function pointers are signed; dladdr gives plain addresses.
+#if defined(__arm64e__)
+#    include <ptrauth.h>
+#    define STRIP_PAC_FROM_FPTR(fptr)                                          \
+        ptrauth_strip(fptr, ptrauth_key_function_pointer)
+#else
+#    define STRIP_PAC_FROM_FPTR(fptr) (fptr)
+#endif
 
 SENTRY_TEST(app_hang_should_capture)
 {
@@ -942,6 +953,104 @@ SENTRY_TEST(app_hang_stackwalk_raw_return_addresses)
         found = found || ips[i] == g_spin_return_address;
     }
     TEST_CHECK(found);
+#endif
+}
+
+// TSan gives every function DWARF-only unwind info, which the fix skips.
+#if defined(__has_feature)
+#    if __has_feature(thread_sanitizer)
+#        define STALE_LR_UNDER_TSAN
+#    endif
+#endif
+
+#if defined(SENTRY_PLATFORM_MACOS) && defined(__arm64__)                       \
+    && !defined(STALE_LR_UNDER_TSAN)
+static volatile long g_lr_spinning;
+static unsigned long g_lr_ticks;
+
+// Frameless: it never saves the link register, which stays the only record
+// of its caller.
+__attribute__((noinline)) static void
+lr_tick(void)
+{
+    __atomic_fetch_add(&g_lr_ticks, 1, __ATOMIC_RELAXED);
+}
+
+// Has a frame record and calls in a loop: sampled in its own code, the link
+// register still holds the return address of its last call, into itself.
+__attribute__((noinline)) static void
+lr_spin_calling(void)
+{
+    while (sentry__atomic_fetch(&g_lr_spinning)) {
+        lr_tick();
+    }
+}
+
+SENTRY_THREAD_FN
+lr_spinner(void *arg)
+{
+    (void)arg;
+    lr_spin_calling();
+    __asm__ volatile("" ::: "memory");
+    return 0;
+}
+
+static const void *
+function_of(const void *addr)
+{
+    Dl_info info;
+    return dladdr(addr, &info) ? info.dli_saddr : NULL;
+}
+#endif
+
+SENTRY_TEST(app_hang_stackwalk_stale_link_register)
+{
+#if !defined(SENTRY_PLATFORM_MACOS) || !defined(__arm64__)                     \
+    || defined(STALE_LR_UNDER_TSAN)
+    SKIP_TEST();
+#else
+    // The link register is a frame only while it is the sampled function's
+    // sole record of its caller. Once a function with a frame record has made
+    // a call, it points back into that function: no frame of its own.
+    sentry__atomic_store(&g_lr_spinning, 1);
+    sentry_threadid_t thread;
+    TEST_ASSERT(sentry__thread_spawn(&thread, lr_spinner, NULL) == 0);
+    uint64_t tid = 0;
+    pthread_threadid_np(thread, &tid);
+    for (int i = 0;
+        i < 500 && __atomic_load_n(&g_lr_ticks, __ATOMIC_ACQUIRE) == 0; i++) {
+        sleep_ms(2);
+    }
+    const void *spin = STRIP_PAC_FROM_FPTR((const void *)lr_spin_calling);
+    const void *tick = STRIP_PAC_FROM_FPTR((const void *)lr_tick);
+    size_t in_spin = 0, in_tick = 0, made_up = 0, lost = 0;
+    // tick is a few instructions long: sample until both functions were hit,
+    // as many samples as that takes.
+    for (int i = 0; i < 20000 && (in_spin < 20 || in_tick < 20); i++) {
+        void *ips[64];
+        if (sentry__thread_stackwalk(tid, ips, 64, 1000) < 2) {
+            continue;
+        }
+        // ips[1] is a raw return address: its call is the byte before.
+        const void *sampled = function_of(ips[0]);
+        const void *caller = function_of((const char *)ips[1] - 1);
+        if (sampled == spin) {
+            in_spin++;
+            made_up += caller == spin;
+        } else if (sampled == tick) {
+            in_tick++;
+            lost += caller != spin;
+        }
+    }
+    sentry__atomic_store(&g_lr_spinning, 0);
+    sentry__thread_join(thread);
+
+    TEST_CHECK(in_spin >= 20);
+    TEST_CHECK(in_tick >= 20);
+    TEST_CHECK_(made_up == 0,
+        "%zu of %zu samples in spin made it its own caller", made_up, in_spin);
+    TEST_CHECK_(lost == 0, "%zu of %zu samples in tick lost their caller", lost,
+        in_tick);
 #endif
 }
 
