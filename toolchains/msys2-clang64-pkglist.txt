@@ -1,0 +1,5 @@
+clang64/mingw-w64-clang-x86_64-uasm
+clang64/mingw-w64-clang-x86_64-clang
+clang64/mingw-w64-clang-x86_64-lld
+clang64/mingw-w64-clang-x86_64-ninja
+clang64/mingw-w64-clang-x86_64-cmake
