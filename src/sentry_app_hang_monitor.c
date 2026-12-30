@@ -157,15 +157,8 @@ sentry__app_hang_monitor_freeze(bool frozen)
     }
 }
 
-// Whether the process resumed from a freeze less than `limit` ago, after the
-// heartbeat: a hang must then last `limit` again, counted from the resume.
-static bool
-resumed_within(uint64_t hb, uint64_t now, uint64_t limit)
-{
-    return g_resumed_at > hb && now - g_resumed_at < limit;
-}
-
-// When a hang that started with heartbeat `hb` started to count.
+// When a hang that started with heartbeat `hb` started to count: after a freeze
+// of the process, a hang must last its limit again, counted from the resume.
 static uint64_t
 hang_start(uint64_t hb)
 {
@@ -189,21 +182,9 @@ debugger_attached(void)
     size_t size = sizeof(info);
     return sysctl(mib, sizeof(mib) / sizeof(mib[0]), &info, &size, NULL, 0) == 0
         && (info.kp_proc.p_flag & P_TRACED) != 0;
-#    elif defined(SENTRY_PLATFORM_LINUX)
-    FILE *status = fopen("/proc/self/status", "r");
-    if (!status) {
-        return false;
-    }
-    char line[256];
-    long tracer = 0;
-    while (fgets(line, sizeof(line), status)) {
-        if (sscanf(line, "TracerPid: %ld", &tracer) == 1) {
-            break;
-        }
-    }
-    fclose(status);
-    return tracer != 0;
 #    else
+    // No check on Linux: TracerPid is also set under kcov, strace and other
+    // tracers. A debugger break stops the whole process: the freeze check.
     return false;
 #    endif
 }
@@ -652,7 +633,9 @@ worker(void *arg)
 #    else
         const uint64_t limit = g_timeout_ms;
 #    endif
-        if (resumed_within(hb, now, limit)
+        // A heartbeat after `now` wraps the subtraction, but `should_capture`
+        // skips it.
+        if (now - hang_start(hb) < limit
             || !sentry__app_hang_should_capture(
                 hb, now, limit, last_fired_hb)) {
             continue;

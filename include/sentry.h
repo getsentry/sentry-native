@@ -3426,6 +3426,10 @@ SENTRY_API void sentry_options_set_before_send_log(
  *
  * Disabled by default. Must be combined with regular calls to
  * `sentry_app_hang_heartbeat()` from the thread you want monitored.
+ *
+ * On Windows and macOS, hangs are not reported while a debugger is attached.
+ * Time the whole process was suspended (system sleep, a debugger break, a
+ * suspended process) does not count as hang time.
  */
 SENTRY_EXPERIMENTAL_API void sentry_options_set_enable_app_hang_tracking(
     sentry_options_t *opts, int enable);

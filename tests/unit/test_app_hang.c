@@ -721,6 +721,30 @@ SENTRY_TEST(app_hang_flamegraph_freeze_is_not_a_hang)
     sentry__app_hang_monitor_set_stackwalk_fn(NULL);
 }
 
+SENTRY_TEST(app_hang_flamegraph_freeze_while_sampling_is_not_a_hang)
+{
+#if !SENTRY_APP_HANG_CAN_SAMPLE
+    SKIP_TEST();
+#endif
+    flamegraph_result_t result;
+    init_with_flamegraphs(&result, 500, fake_stackwalk);
+
+    // Frozen while a slow stretch is already being sampled: the samples span
+    // the freeze and are dropped.
+    sentry_app_hang_heartbeat();
+    wait_for_first_sample();
+    freeze_process(1000);
+    sleep_ms(50);
+    for (int i = 0; i < 20; i++) {
+        sentry_app_hang_heartbeat();
+        sleep_ms(10);
+    }
+    TEST_CHECK(sentry__atomic_fetch(&result.seen) == 0);
+
+    sentry_close();
+    sentry__app_hang_monitor_set_stackwalk_fn(NULL);
+}
+
 SENTRY_TEST(app_hang_flamegraph_at_timeout)
 {
 #if !SENTRY_APP_HANG_CAN_SAMPLE
