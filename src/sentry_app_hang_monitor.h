@@ -70,6 +70,17 @@ struct sentry_options_s;
 int sentry__app_hang_monitor_start(const struct sentry_options_s *options);
 void sentry__app_hang_monitor_stop(void);
 
+// A watchdog wait that ends this much later than asked means the whole process
+// was frozen: system sleep, a debugger break, a suspended process or VM.
+#define SENTRY_APP_HANG_FREEZE_TOLERANCE_MS 500
+
+// Test hook: stops the watchdog until called again with false, as a freeze of
+// the whole process would.
+void sentry__app_hang_monitor_freeze(bool frozen);
+
+// Test hook: 1 or 0 forces whether a debugger is attached; -1 detects it.
+void sentry__app_hang_monitor_set_debugger_attached(long attached);
+
 // Test hook: overrides the platform thread stackwalker used by the watchdog.
 typedef size_t (*sentry__app_hang_stackwalk_fn)(
     uint64_t target_tid, void **ips_out, size_t max_frames);
