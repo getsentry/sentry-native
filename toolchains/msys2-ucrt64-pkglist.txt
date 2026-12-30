@@ -1,0 +1,5 @@
+ucrt64/mingw-w64-ucrt-x86_64-uasm
+ucrt64/mingw-w64-ucrt-x86_64-clang
+ucrt64/mingw-w64-ucrt-x86_64-lld
+ucrt64/mingw-w64-ucrt-x86_64-ninja
+ucrt64/mingw-w64-ucrt-x86_64-cmake

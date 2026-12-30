@@ -150,13 +150,13 @@ For your application to generate the appropriate .pdb output, you need to activa
 
 If you use an MSYS2 environment to compile with MinGW, make sure to :
 
-- Create an environment variable `MINGW_ROOT` (ex : `C:/msys64/mingw64`)
-- Run from `mingw64.exe` : `pacman -S --needed - < ./toolchains/msys2-mingw64-pkglist.txt`
+- Create an environment variable `MINGW_PREFIX` (ex : `C:/msys64/clang64`). Or in MSYS2 bash it has been natively set (ex : `/clang64`).
+- Run from `clang64.exe` : `pacman -S --needed - < ./toolchains/msys2-clang64-pkglist.txt`. Also ucrt64 is alternative.
 - Build as :
 
 ```sh
 # Configure with Ninja as generator and use the MSYS2 toolchain file
-$ cmake -GNinja -Bbuild -H. -DCMAKE_TOOLCHAIN_FILE=toolchains/msys2.cmake
+$ cmake -GNinja -Bbuild -S. -DCMAKE_TOOLCHAIN_FILE=toolchains/msys2.cmake
 # build with Ninja
 $ ninja -C build
 ```
