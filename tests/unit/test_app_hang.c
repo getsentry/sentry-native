@@ -956,16 +956,24 @@ SENTRY_TEST(app_hang_stackwalk_raw_return_addresses)
 #endif
 }
 
-#if defined(SENTRY_PLATFORM_MACOS) && defined(__arm64__)
+// TSan gives every function DWARF-only unwind info, which the fix skips.
+#if defined(__has_feature)
+#    if __has_feature(thread_sanitizer)
+#        define STALE_LR_UNDER_TSAN
+#    endif
+#endif
+
+#if defined(SENTRY_PLATFORM_MACOS) && defined(__arm64__)                       \
+    && !defined(STALE_LR_UNDER_TSAN)
 static volatile long g_lr_spinning;
-static volatile unsigned long g_lr_ticks;
+static unsigned long g_lr_ticks;
 
 // Frameless: it never saves the link register, which stays the only record
 // of its caller.
 __attribute__((noinline)) static void
 lr_tick(void)
 {
-    g_lr_ticks++;
+    __atomic_fetch_add(&g_lr_ticks, 1, __ATOMIC_RELAXED);
 }
 
 // Has a frame record and calls in a loop: sampled in its own code, the link
@@ -997,7 +1005,8 @@ function_of(const void *addr)
 
 SENTRY_TEST(app_hang_stackwalk_stale_link_register)
 {
-#if !defined(SENTRY_PLATFORM_MACOS) || !defined(__arm64__)
+#if !defined(SENTRY_PLATFORM_MACOS) || !defined(__arm64__)                     \
+    || defined(STALE_LR_UNDER_TSAN)
     SKIP_TEST();
 #else
     // The link register is a frame only while it is the sampled function's
@@ -1008,7 +1017,8 @@ SENTRY_TEST(app_hang_stackwalk_stale_link_register)
     TEST_ASSERT(sentry__thread_spawn(&thread, lr_spinner, NULL) == 0);
     uint64_t tid = 0;
     pthread_threadid_np(thread, &tid);
-    for (int i = 0; i < 500 && g_lr_ticks == 0; i++) {
+    for (int i = 0;
+        i < 500 && __atomic_load_n(&g_lr_ticks, __ATOMIC_ACQUIRE) == 0; i++) {
         sleep_ms(2);
     }
     const void *spin = STRIP_PAC_FROM_FPTR((const void *)lr_spin_calling);

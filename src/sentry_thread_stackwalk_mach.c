@@ -134,6 +134,9 @@ unwind_encoding(uintptr_t pc)
 }
 
 // Whether the function at `pc` keeps a frame record.
+// shortcut: a function whose kind is only in DWARF (UNWIND_ARM64_MODE_DWARF,
+// e.g. every function of a TSan build) counts as "no", so its stale frame
+// stays; read its __eh_frame entry if real hangs show such stale frames.
 static bool
 keeps_frame_record(uintptr_t pc)
 {
